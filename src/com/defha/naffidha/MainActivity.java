@@ -1,0 +1,920 @@
+package com.defha.naffidha;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/**
+ * «نفّذها» home: hero mic, three permission cards, typed command,
+ * example chips, mode switch, Gemini settings, safety toggle, history.
+ * Arabic RTL, dark violet/cyan, no dead buttons.
+ */
+public class MainActivity extends Activity {
+    private TextView statusView;
+    private TextView micPermButton;
+    private TextView accessPermButton;
+    private TextView overlayPermButton;
+    private TextView localModeButton;
+    private TextView smartModeButton;
+    private TextView visualModeButton;
+    private TextView modeDesc;
+    private EditText commandField;
+    private final java.util.List<ProviderUi> providerUis = new java.util.ArrayList<>();
+    private final java.util.Map<String, TextView> plannerChips =
+            new java.util.LinkedHashMap<>();
+    private LinearLayout learnedBox;
+    private TextView localModelDetail;
+    private boolean localModelOpen;
+
+    private static final class ProviderUi {
+        String provider;
+        EditText keyField;
+        EditText modelField;
+        TextView state;
+        TextView result;
+        TextView copyError;
+        String lastErrorDetail = "";
+    }
+    private TextView confirmToggle;
+    private LinearLayout historyBox;
+    private TextView pillButton;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Executor.init(this);
+        setContentView(buildUi());
+        Executor.setStatusListener((message, busy) -> runOnUiThread(() -> {
+            statusView.setText(message);
+            if (!busy) refreshHistory();
+        }));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshPermissions();
+        refreshMode();
+        refreshProviders();
+        refreshLearned();
+        refreshHistory();
+        if (Settings.canDrawOverlays(this) && Prefs.pillVisible(this)) {
+            Overlay.showPill();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // Keep the model fields the user sees as the models actually used.
+        for (ProviderUi ui : providerUis) {
+            if (ui.modelField != null
+                    && !ui.modelField.getText().toString().trim().isEmpty()) {
+                Prefs.setProviderModel(this, ui.provider,
+                        ui.modelField.getText().toString());
+            }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        Executor.setStatusListener(null);
+        super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        refreshPermissions();
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    private View buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Ui.BG);
+        scroll.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        scroll.setFillViewport(true);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        int pad = Ui.dp(this, 18);
+        root.setPadding(pad, pad, pad, pad);
+        scroll.addView(root);
+
+        root.addView(heroCard());
+        root.addView(permissionsCard());
+        root.addView(commandCard());
+        root.addView(modeCard());
+        root.addView(providersCard());
+        root.addView(learnedCard());
+        root.addView(localModelCard());
+        root.addView(safetyCard());
+        root.addView(historyCard());
+        // Developer credits and contact, same order as My Phone,
+        // in this app's dark violet card style.
+        LinearLayout devCard = Ui.card(this);
+        devCard.addView(sectionTitle("معلوماتي"));
+        devCard.addView(Ui.spacer(this, 10));
+        devCard.addView(DevInfo.card(this, Ui.CARD, Ui.CARD_SOFT,
+                Ui.TEXT, Ui.MUTED, 18));
+        root.addView(devCard);
+
+        TextView privacy = Ui.text(this,
+                "خصوصيتك: المحلي لا يرسل شيئًا لأي مكان. مخطط الذكاء يرسل أمرك "
+                        + "وأسماء العناصر الظاهرة فقط لمزودك وبمفتاحك، والبصري يرسل "
+                        + "لقطة شاشة أيضًا. كلمات المرور ورموز التحقق لا تُكتب ولا "
+                        + "تُحفظ ولا تُرسل أبدًا.",
+                13, Ui.MUTED);
+        privacy.setLineSpacing(0, 1.3f);
+        root.addView(privacy);
+        return scroll;
+    }
+
+    private View heroCard() {
+        LinearLayout card = Ui.card(this);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        TextView title = Ui.text(this, "نفّذها", 34, Ui.TEXT);
+        title.setGravity(Gravity.CENTER);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        card.addView(title);
+
+        TextView subtitle = Ui.text(this,
+                "قل الأمر بالعربية… وأنا أنفّذه على هاتفك", 15, Ui.MUTED);
+        subtitle.setGravity(Gravity.CENTER);
+        card.addView(subtitle);
+        card.addView(Ui.spacer(this, 18));
+
+        // Big mic button
+        LinearLayout micWrap = new LinearLayout(this);
+        micWrap.setGravity(Gravity.CENTER);
+        Overlay.MicView mic = new Overlay.MicView(this);
+        mic.setColor(Color.WHITE);
+        LinearLayout micCircle = new LinearLayout(this);
+        micCircle.setGravity(Gravity.CENTER);
+        micCircle.setBackground(Ui.gradient(this, 60));
+        micCircle.setElevation(Ui.dp(this, 10));
+        micCircle.addView(mic, new LinearLayout.LayoutParams(
+                Ui.dp(this, 54), Ui.dp(this, 54)));
+        micCircle.setClickable(true);
+        micCircle.setFocusable(true);
+        micCircle.setContentDescription("استمع لأمري");
+        micCircle.setOnClickListener(v -> Executor.listen(this));
+        micWrap.addView(micCircle, new LinearLayout.LayoutParams(
+                Ui.dp(this, 112), Ui.dp(this, 112)));
+        card.addView(micWrap);
+        card.addView(Ui.spacer(this, 14));
+
+        statusView = Ui.text(this, "اضغط الميكروفون وقل مثلًا: افتح المتجر",
+                15, Ui.CYAN);
+        statusView.setGravity(Gravity.CENTER);
+        statusView.setLineSpacing(0, 1.25f);
+        card.addView(statusView);
+        return card;
+    }
+
+    private View permissionsCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(sectionTitle("الصلاحيات الثلاث"));
+        card.addView(Ui.spacer(this, 6));
+        TextView hint = Ui.text(this,
+                "بدونها لا أستطيع السماع أو لمس الشاشة أو الظهور فوق التطبيقات.",
+                13, Ui.MUTED);
+        card.addView(hint);
+        card.addView(Ui.spacer(this, 12));
+
+        micPermButton = permissionRow(card, "الميكروفون",
+                "لسماع أوامرك الصوتية", v -> requestPermissions(
+                        new String[]{Manifest.permission.RECORD_AUDIO}, 11));
+        accessPermButton = permissionRow(card, "إمكانية الوصول",
+                "لقراءة الشاشة والضغط والكتابة نيابة عنك", v -> {
+                    Toast.makeText(this,
+                            "فعّل «نفّذها» من قائمة الخدمات المثبتة",
+                            Toast.LENGTH_LONG).show();
+                    try {
+                        startActivity(new Intent(
+                                Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    } catch (Exception e) {
+                        Toast.makeText(this, "افتح الإعدادات ← إمكانية الوصول يدويًا",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+        overlayPermButton = permissionRow(card, "العرض فوق التطبيقات",
+                "لإظهار الزر العائم وبطاقات التأكيد", v -> {
+                    try {
+                        startActivity(new Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) {
+                        Toast.makeText(this,
+                                "افتح الإعدادات ← التطبيقات ← نفّذها ← العرض فوق التطبيقات",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+
+        pillButton = Ui.softButton(this, "إظهار الزر العائم");
+        pillButton.setOnClickListener(v -> {
+            if (Settings.canDrawOverlays(this)) {
+                Overlay.showPill();
+                Toast.makeText(this,
+                        "الزر العائم ظاهر. اضغطه للاستماع، واسحبه لتحريكه، "
+                                + "واضغط مطولًا لإخفائه.",
+                        Toast.LENGTH_LONG).show();
+            } else {
+                Toast.makeText(this, "امنح «العرض فوق التطبيقات» أولًا.",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        card.addView(Ui.spacer(this, 6));
+        card.addView(pillButton);
+        return card;
+    }
+
+    private TextView permissionRow(LinearLayout card, String name, String desc,
+                                   View.OnClickListener onOpen) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(Ui.rounded(Ui.CARD_SOFT, 14, this));
+        int pad = Ui.dp(this, 12);
+        row.setPadding(pad, pad, pad, pad);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = Ui.dp(this, 10);
+        row.setLayoutParams(rowLp);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        TextView nameView = Ui.text(this, name, 16, Ui.TEXT);
+        nameView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        texts.addView(nameView);
+        texts.addView(Ui.text(this, desc, 13, Ui.MUTED));
+        row.addView(texts, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView button = Ui.primaryButton(this, "فتح");
+        button.setOnClickListener(onOpen);
+        row.addView(button);
+        card.addView(row);
+        return button;
+    }
+
+    private View commandCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(sectionTitle("أمر مكتوب"));
+        card.addView(Ui.spacer(this, 10));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        commandField = field("اكتب أمرك هنا… مثل: عاير منبه سبعة الصبح", false);
+        commandField.setImeOptions(EditorInfo.IME_ACTION_GO);
+        commandField.setOnEditorActionListener((v, actionId, event) -> {
+            runTypedCommand();
+            return true;
+        });
+        LinearLayout.LayoutParams fieldLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        fieldLp.setMarginEnd(Ui.dp(this, 10));
+        commandField.setLayoutParams(fieldLp);
+        row.addView(commandField);
+
+        TextView run = Ui.primaryButton(this, "نفّذ");
+        run.setOnClickListener(v -> runTypedCommand());
+        row.addView(run);
+        card.addView(row);
+        card.addView(Ui.spacer(this, 12));
+
+        // Example chips from the video + essentials
+        String[] examples = {
+                "افتح المتجر",
+                "ابحث عن تطبيق Planivo",
+                "حمّل التطبيق",
+                "روح ChatGPT واسأله شو الأخبار اليوم",
+                "عاير منبه سبعة الصبح",
+                "احتاج الى الذهاب الى جيمينا",
+                "افتح المتجر وابحث عن تطبيق Planivo",
+                "اقرأ الشاشة",
+        };
+        HorizontalScrollView chipsScroll = new HorizontalScrollView(this);
+        chipsScroll.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        chipsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        for (String example : examples) {
+            TextView chip = Ui.softButton(this, example);
+            chip.setTextSize(13);
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            chipLp.setMarginEnd(Ui.dp(this, 8));
+            chip.setLayoutParams(chipLp);
+            chip.setOnClickListener(v -> {
+                commandField.setText(example);
+                Executor.execute(this, example);
+            });
+            chips.addView(chip);
+        }
+        chipsScroll.addView(chips);
+        card.addView(chipsScroll);
+        return card;
+    }
+
+    private void runTypedCommand() {
+        String command = commandField.getText().toString().trim();
+        if (command.isEmpty()) {
+            Toast.makeText(this, "اكتب أمرًا أولًا.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Executor.execute(this, command);
+    }
+
+    private View modeCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(sectionTitle("طريقة التنفيذ"));
+        card.addView(Ui.spacer(this, 12));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        localModeButton = modeButton(row, "محلي فقط", Prefs.MODE_LOCAL, true);
+        smartModeButton = modeButton(row, "ذكاء عند الحاجة", Prefs.MODE_SMART, true);
+        visualModeButton = modeButton(row, "ذكاء بصري", Prefs.MODE_VISUAL, false);
+
+        card.addView(row);
+        card.addView(Ui.spacer(this, 10));
+
+        modeDesc = Ui.text(this, "", 13, Ui.MUTED);
+        modeDesc.setLineSpacing(0, 1.3f);
+        card.addView(modeDesc);
+        return card;
+    }
+
+    private TextView modeButton(LinearLayout row, String label, String mode,
+                                boolean marginEnd) {
+        TextView button = Ui.softButton(this, label);
+        button.setTextSize(13);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (marginEnd) lp.setMarginEnd(Ui.dp(this, 8));
+        button.setLayoutParams(lp);
+        button.setOnClickListener(v -> {
+            Prefs.setMode(this, mode);
+            refreshMode();
+            if (Prefs.MODE_SMART.equals(mode) && !Prefs.hasAnyKey(this)) {
+                Toast.makeText(this,
+                        "أضف مفتاحًا مجانيًا من Groq أو OpenRouter في البطاقة التالية.",
+                        Toast.LENGTH_LONG).show();
+            }
+            if (Prefs.MODE_VISUAL.equals(mode) && !Prefs.hasKey(this)) {
+                Toast.makeText(this,
+                        "الذكاء البصري يحتاج مفتاح Gemini في البطاقة التالية.",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        row.addView(button);
+        return button;
+    }
+
+    private View providersCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(sectionTitle("مخطط الذكاء بمفاتيحك"));
+        card.addView(Ui.spacer(this, 6));
+        TextView hint = Ui.text(this,
+                "اختياري تمامًا، والمحلي يفهم اللهجة والفصحى بدونه. المفاتيح تُحفظ "
+                        + "مشفّرة على هاتفك. لا ترسل مفتاحك في المحادثة أبدًا — "
+                        + "الصقه هنا فقط.",
+                13, Ui.MUTED);
+        hint.setLineSpacing(0, 1.3f);
+        card.addView(hint);
+        card.addView(Ui.spacer(this, 12));
+
+        TextView plannerLabel = Ui.text(this, "المزود المفضّل عند الحاجة", 14, Ui.TEXT);
+        card.addView(plannerLabel);
+        card.addView(Ui.spacer(this, 8));
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        for (String provider : Prefs.PROVIDERS) {
+            TextView chip = Ui.softButton(this, Prefs.providerLabel(provider));
+            chip.setTextSize(13);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMarginEnd(Ui.dp(this, 8));
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> {
+                Prefs.setPlannerProvider(this, provider);
+                refreshProviders();
+            });
+            plannerChips.put(provider, chip);
+            chips.addView(chip);
+        }
+        card.addView(chips);
+
+        for (String provider : Prefs.PROVIDERS) {
+            card.addView(Ui.spacer(this, 16));
+            card.addView(providerBlock(provider));
+        }
+        return card;
+    }
+
+    private View providerBlock(String provider) {
+        ProviderUi ui = new ProviderUi();
+        ui.provider = provider;
+        providerUis.add(ui);
+
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        block.setBackground(Ui.rounded(Ui.CARD_SOFT, 14, this));
+        int pad = Ui.dp(this, 14);
+        block.setPadding(pad, pad, pad, pad);
+
+        TextView title = Ui.text(this, Prefs.providerLabel(provider)
+                + (Prefs.PROVIDER_GEMINI.equals(provider)
+                        ? " — نصي وبصري" : " — مجاني، سريع"), 16, Ui.TEXT);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        block.addView(title);
+        block.addView(Ui.spacer(this, 10));
+
+        ui.keyField = field("الصق مفتاح " + Prefs.providerLabel(provider) + " هنا", true);
+        block.addView(ui.keyField);
+        block.addView(Ui.spacer(this, 8));
+
+        ui.state = Ui.text(this, "", 13, Ui.MUTED);
+        block.addView(ui.state);
+        block.addView(Ui.spacer(this, 10));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        TextView save = Ui.primaryButton(this, "حفظ");
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        saveLp.setMarginEnd(Ui.dp(this, 8));
+        save.setLayoutParams(saveLp);
+        save.setOnClickListener(v -> {
+            String key = ui.keyField.getText().toString().trim();
+            if (key.isEmpty()) {
+                Toast.makeText(this, "الصق المفتاح أولًا.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (Prefs.saveProviderKey(this, provider, key)) {
+                ui.keyField.setText("");
+                Toast.makeText(this, "حفظت مفتاح " + Prefs.providerLabel(provider)
+                        + " مشفّرًا. افحصه الآن.", Toast.LENGTH_LONG).show();
+            } else {
+                Toast.makeText(this, "تعذّر حفظ المفتاح على هذا الهاتف.",
+                        Toast.LENGTH_LONG).show();
+            }
+            refreshProviders();
+            refreshMode();
+        });
+
+        TextView clear = Ui.softButton(this, "مسح");
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        clearLp.setMarginEnd(Ui.dp(this, 8));
+        clear.setLayoutParams(clearLp);
+        clear.setOnClickListener(v -> {
+            Prefs.saveProviderKey(this, provider, "");
+            ui.keyField.setText("");
+            ui.result.setText("");
+            ui.copyError.setVisibility(View.GONE);
+            refreshProviders();
+            Toast.makeText(this, "مسحت المفتاح المحفوظ.", Toast.LENGTH_SHORT).show();
+        });
+
+        TextView getKey = Ui.softButton(this, "مفتاح مجاني");
+        getKey.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        getKey.setOnClickListener(v -> openUrl(keyPageUrl(provider)));
+
+        row.addView(save);
+        row.addView(clear);
+        row.addView(getKey);
+        block.addView(row);
+        block.addView(Ui.spacer(this, 12));
+
+        block.addView(Ui.text(this, "النموذج", 14, Ui.TEXT));
+        block.addView(Ui.spacer(this, 6));
+        ui.modelField = field("تلقائي", false);
+        ui.modelField.setText(Prefs.providerModel(this, provider));
+        ui.modelField.setTextDirection(View.TEXT_DIRECTION_LTR);
+        ui.modelField.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        block.addView(ui.modelField);
+        block.addView(Ui.spacer(this, 6));
+        TextView modelHint = Ui.text(this,
+                "اكتب «تلقائي» وأختار نموذجًا يعمل من قائمة "
+                        + Prefs.providerLabel(provider)
+                        + " الحية، وإن أُوقف نموذجك أبدّله تلقائيًا وأحفظ البديل.",
+                12, Ui.MUTED);
+        modelHint.setLineSpacing(0, 1.25f);
+        block.addView(modelHint);
+        block.addView(Ui.spacer(this, 12));
+
+        TextView test = Ui.primaryButton(this, "فحص المفتاح فعليًا");
+        test.setOnClickListener(v -> testProvider(ui, test));
+        block.addView(test);
+        block.addView(Ui.spacer(this, 10));
+
+        ui.result = Ui.text(this, "", 14, Ui.MUTED);
+        ui.result.setLineSpacing(0, 1.3f);
+        block.addView(ui.result);
+
+        ui.copyError = Ui.softButton(this, "نسخ تفاصيل الخطأ");
+        ui.copyError.setVisibility(View.GONE);
+        ui.copyError.setOnClickListener(v -> Executor.copyToClipboard(
+                "تفاصيل خطأ " + Prefs.providerLabel(provider), ui.lastErrorDetail));
+        block.addView(Ui.spacer(this, 8));
+        block.addView(ui.copyError);
+        return block;
+    }
+
+    private String keyPageUrl(String provider) {
+        if (Prefs.PROVIDER_GROQ.equals(provider)) return "https://console.groq.com/keys";
+        if (Prefs.PROVIDER_OPENROUTER.equals(provider)) return "https://openrouter.ai/keys";
+        return "https://aistudio.google.com/apikey";
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, "ما قدرت أفتح الرابط: " + url,
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void testProvider(ProviderUi ui, TextView testButton) {
+        Prefs.setProviderModel(this, ui.provider, ui.modelField.getText().toString());
+        final String key = Prefs.loadProviderKey(this, ui.provider);
+        if (key == null || key.isEmpty()) {
+            ui.result.setTextColor(Ui.RED);
+            ui.result.setText("لا يوجد مفتاح محفوظ بعد. الصقه واضغط «حفظ» أولًا.");
+            ui.copyError.setVisibility(View.GONE);
+            return;
+        }
+        final String model = Prefs.providerModel(this, ui.provider);
+        testButton.setEnabled(false);
+        testButton.setText("يفحص… يولّد نصًا حقيقيًا");
+        ui.result.setTextColor(Ui.MUTED);
+        ui.result.setText("أرسلت طلب توليد فعليًا إلى "
+                + Prefs.providerLabel(ui.provider) + "…");
+        ui.copyError.setVisibility(View.GONE);
+        new Thread(() -> {
+            AiProviders.Result result = AiProviders.testKey(this, ui.provider, key, model);
+            runOnUiThread(() -> {
+                testButton.setEnabled(true);
+                testButton.setText("فحص المفتاح فعليًا");
+                if (result.ok) {
+                    ui.result.setTextColor(Ui.GREEN);
+                    StringBuilder msg = new StringBuilder();
+                    msg.append("المفتاح يعمل فعلًا بنموذج ")
+                            .append(result.modelUsed)
+                            .append(". ردّ النموذج: «").append(result.text).append("»");
+                    if (!result.note.isEmpty()) {
+                        msg.append("\n").append(result.note)
+                                .append(" — حفظته لك في حقل النموذج.");
+                    }
+                    ui.result.setText(msg.toString());
+                    ui.modelField.setText(Prefs.providerModel(this, ui.provider));
+                    ui.copyError.setVisibility(View.GONE);
+                } else {
+                    // Partial: list reachable, generation failed — amber,
+                    // not green and not a plain red failure.
+                    ui.result.setTextColor(result.partial ? Ui.AMBER : Ui.RED);
+                    ui.result.setText((result.partial ? "حالة جزئية: " : "")
+                            + result.error);
+                    ui.lastErrorDetail = result.errorDetail;
+                    ui.copyError.setVisibility(View.VISIBLE);
+                }
+            });
+        }, "naffidha-key-test").start();
+    }
+
+    private View learnedCard() {
+        LinearLayout card = Ui.card(this);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(sectionTitle("تعلّمتها منك"), new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView clear = Ui.softButton(this, "مسح الكل");
+        clear.setTextSize(13);
+        clear.setOnClickListener(v -> {
+            Prefs.clearLearned(this);
+            refreshLearned();
+        });
+        header.addView(clear);
+        card.addView(header);
+        card.addView(Ui.spacer(this, 6));
+        TextView hint = Ui.text(this,
+                "عبارات أكّدتها بـ«هل تقصد؟» أو نجح فيها مخطط الذكاء بخطوة بسيطة، "
+                        + "أنفّذها محليًا فورًا بعدها بلا نت.",
+                13, Ui.MUTED);
+        hint.setLineSpacing(0, 1.3f);
+        card.addView(hint);
+        card.addView(Ui.spacer(this, 10));
+        learnedBox = new LinearLayout(this);
+        learnedBox.setOrientation(LinearLayout.VERTICAL);
+        learnedBox.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        card.addView(learnedBox);
+        return card;
+    }
+
+    private void refreshLearned() {
+        if (learnedBox == null) return;
+        learnedBox.removeAllViews();
+        java.util.List<String[]> items = Learned.entries(Prefs.learnedRaw(this));
+        if (items.isEmpty()) {
+            learnedBox.addView(Ui.text(this,
+                    "لسا ما تعلّمت شيئًا. أكّد «هل تقصد؟» مرة وحدة وأحفظها لك.",
+                    13, Ui.MUTED));
+            return;
+        }
+        for (String[] item : items) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(Ui.rounded(Ui.CARD_SOFT, 12, this));
+            int pad = Ui.dp(this, 10);
+            row.setPadding(pad, pad, pad, pad);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = Ui.dp(this, 8);
+            row.setLayoutParams(rowLp);
+
+            TextView label = Ui.text(this,
+                    "«" + item[0] + "» ← " + item[1], 13, Ui.TEXT);
+            label.setLineSpacing(0, 1.25f);
+            row.addView(label, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView delete = Ui.softButton(this, "حذف");
+            delete.setTextSize(13);
+            delete.setOnClickListener(v -> {
+                Prefs.forgetLearned(this, item[0]);
+                refreshLearned();
+            });
+            row.addView(delete);
+            learnedBox.addView(row);
+        }
+    }
+
+    private View localModelCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(sectionTitle("نموذج ذكاء محلي كامل؟"));
+        card.addView(Ui.spacer(this, 8));
+        TextView body = Ui.text(this,
+                "يُجهَّز بالكامل لـ v1.2: نموذج ذكاء يعمل على هاتفك بلا نت وبلا "
+                        + "مفتاح، بتنزيل يدوي تختاره أنت، ويفهم اللهجات العربية. "
+                        + "في v1.1 الحالية الفهم المحلي بقواعد لهجية وفصحى موسعة، "
+                        + "ومخطط الذكاء المجاني للأوامر المعقدة.",
+                13, Ui.MUTED);
+        body.setLineSpacing(0, 1.3f);
+        card.addView(body);
+        card.addView(Ui.spacer(this, 10));
+
+        TextView toggle = Ui.softButton(this, "وش بيكون فيه؟");
+        toggle.setOnClickListener(v -> {
+            localModelOpen = !localModelOpen;
+            localModelDetail.setVisibility(localModelOpen ? View.VISIBLE : View.GONE);
+            toggle.setText(localModelOpen ? "إخفاء الشرح" : "وش بيكون فيه؟");
+        });
+        card.addView(toggle);
+
+        localModelDetail = Ui.text(this,
+                "المتوقع في v1.2: تنزيل يدوي مرة وحدة بحجم تقريبي ١–١.٥ غيغابايت "
+                        + "تضغطه أنت بنفسك (لا تنزيل تلقائي أبدًا)، فهم للهجات "
+                        + "العربية والفصحى، وتخطيط أوامر معقدة بلا إنترنت. "
+                        + "المقابل الصادق: أبطأ من مخطط الذكاء المجاني ويستهلك "
+                        + "بطارية ومساحة أكثر، فالمحلي السريع يبقى أولًا دائمًا.",
+                13, Ui.MUTED);
+        localModelDetail.setLineSpacing(0, 1.3f);
+        localModelDetail.setVisibility(View.GONE);
+        card.addView(Ui.spacer(this, 8));
+        card.addView(localModelDetail);
+        return card;
+    }
+
+    private View safetyCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(sectionTitle("الأمان"));
+        card.addView(Ui.spacer(this, 12));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        TextView name = Ui.text(this, "تأكيد قبل الإرسال/الدفع/الحذف", 15, Ui.TEXT);
+        name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        texts.addView(name);
+        texts.addView(Ui.text(this,
+                "بطاقة «نفّذ / إلغاء» قبل أي خطوة حساسة", 13, Ui.MUTED));
+        row.addView(texts, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        confirmToggle = Ui.softButton(this, "مفعّل");
+        confirmToggle.setOnClickListener(v -> {
+            Prefs.setConfirmDangerous(this, !Prefs.confirmDangerous(this));
+            refreshConfirmToggle();
+        });
+        row.addView(confirmToggle);
+        card.addView(row);
+        refreshConfirmToggle();
+        return card;
+    }
+
+    private View historyCard() {
+        LinearLayout card = Ui.card(this);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = sectionTitle("أوامر أخيرة");
+        header.addView(title, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView clear = Ui.softButton(this, "مسح");
+        clear.setTextSize(13);
+        clear.setOnClickListener(v -> {
+            Prefs.clearHistory(this);
+            refreshHistory();
+        });
+        header.addView(clear);
+        card.addView(header);
+        card.addView(Ui.spacer(this, 10));
+
+        historyBox = new LinearLayout(this);
+        historyBox.setOrientation(LinearLayout.VERTICAL);
+        historyBox.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        card.addView(historyBox);
+        return card;
+    }
+
+    // -------------------------------------------------------------- helpers
+
+    private TextView sectionTitle(String value) {
+        TextView t = Ui.text(this, value, 18, Ui.TEXT);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private EditText field(String hint, boolean password) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setHintTextColor(Ui.MUTED);
+        field.setTextColor(Ui.TEXT);
+        field.setTextSize(15);
+        field.setBackground(Ui.rounded(Ui.CARD_SOFT, 14, this));
+        int pad = Ui.dp(this, 14);
+        field.setPadding(pad, Ui.dp(this, 12), pad, Ui.dp(this, 12));
+        field.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        field.setSingleLine(true);
+        if (password) {
+            field.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            field.setTextDirection(View.TEXT_DIRECTION_LTR);
+        }
+        return field;
+    }
+
+    private void refreshPermissions() {
+        boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+        setPermButton(micPermButton, mic);
+        setPermButton(accessPermButton, accessibilityEnabled());
+        setPermButton(overlayPermButton, Settings.canDrawOverlays(this));
+    }
+
+    private void setPermButton(TextView button, boolean granted) {
+        if (button == null) return;
+        if (granted) {
+            button.setText("مفعّلة ✓");
+            button.setBackground(Ui.rounded(Ui.GREEN, 14, this));
+            button.setTextColor(Color.rgb(6, 40, 28));
+            button.setEnabled(false);
+        } else {
+            button.setText("فتح");
+            button.setBackground(Ui.gradient(this, 14));
+            button.setTextColor(Color.WHITE);
+            button.setEnabled(true);
+        }
+    }
+
+    private boolean accessibilityEnabled() {
+        if (AgentService.isRunning()) return true;
+        String enabled = Settings.Secure.getString(
+                getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        return enabled != null && enabled.contains(getPackageName());
+    }
+
+    private void refreshMode() {
+        String mode = Prefs.mode(this);
+        styleModeButton(localModeButton, Prefs.MODE_LOCAL.equals(mode));
+        styleModeButton(smartModeButton, Prefs.MODE_SMART.equals(mode));
+        styleModeButton(visualModeButton, Prefs.MODE_VISUAL.equals(mode));
+        if (Prefs.MODE_VISUAL.equals(mode)) {
+            modeDesc.setText("الأوامر البسيطة فورية محليًا. الأمر المعقد يلتقط لقطة "
+                    + "شاشة ويرسلها مع العناصر إلى Gemini بمفتاحك، وينفّذ خطوة "
+                    + "خطوة (حتى ١٢) مع تأكيد قبل أي خطوة حساسة.");
+        } else if (Prefs.MODE_SMART.equals(mode)) {
+            modeDesc.setText("المحلي أولًا فورًا ويفهم اللهجة والفصحى. إن لم يفهم، "
+                    + "يرسل أمرك وأسماء العناصر الظاهرة فقط (بلا لقطة) لمزودك "
+                    + "المختار بمفتاحك المجاني ويخطط الخطوات، مع تأكيد الخطر.");
+        } else {
+            modeDesc.setText("يفهم كلامك الطبيعي باللهجة والفصحى فورًا بلا مفتاح "
+                    + "وبلا إنترنت: فتح تطبيقات، متجر، كتابة وإرسال، منبه، صوت، "
+                    + "قراءة الشاشة. لا شيء يغادر هاتفك.");
+        }
+    }
+
+    private void styleModeButton(TextView button, boolean active) {
+        if (button == null) return;
+        button.setBackground(active
+                ? Ui.gradient(this, 14) : Ui.rounded(Ui.CARD_SOFT, 14, this));
+        button.setTextColor(active ? Color.WHITE : Ui.TEXT);
+    }
+
+    private void refreshProviders() {
+        String chosen = Prefs.plannerProvider(this);
+        for (java.util.Map.Entry<String, TextView> kv : plannerChips.entrySet()) {
+            boolean active = kv.getKey().equals(chosen);
+            kv.getValue().setBackground(active
+                    ? Ui.gradient(this, 14) : Ui.rounded(Ui.CARD_SOFT, 14, this));
+            kv.getValue().setTextColor(active ? Color.WHITE : Ui.TEXT);
+        }
+        for (ProviderUi ui : providerUis) {
+            boolean has = Prefs.hasProviderKey(this, ui.provider);
+            ui.state.setText(has
+                    ? "يوجد مفتاح محفوظ مشفّرًا على هذا الهاتف."
+                    : "لا يوجد مفتاح محفوظ. المحلي يعمل بدونه كاملًا.");
+            ui.state.setTextColor(has ? Ui.GREEN : Ui.MUTED);
+        }
+    }
+
+    private void refreshConfirmToggle() {
+        boolean on = Prefs.confirmDangerous(this);
+        confirmToggle.setText(on ? "مفعّل" : "معطّل");
+        confirmToggle.setBackground(on
+                ? Ui.gradient(this, 14) : Ui.rounded(Ui.CARD_SOFT, 14, this));
+        confirmToggle.setTextColor(on ? Color.WHITE : Ui.MUTED);
+    }
+
+    private void refreshHistory() {
+        if (historyBox == null) return;
+        historyBox.removeAllViews();
+        java.util.List<String> items = Prefs.history(this);
+        if (items.isEmpty()) {
+            historyBox.addView(Ui.text(this,
+                    "لسا ما في أوامر. جرّب مثالًا من الأعلى أو قل أمرك صوتيًا.",
+                    13, Ui.MUTED));
+            return;
+        }
+        for (String item : items) {
+            TextView row = Ui.softButton(this, item);
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setTextSize(14);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = Ui.dp(this, 8);
+            row.setLayoutParams(lp);
+            row.setOnClickListener(v -> Executor.execute(this, item));
+            historyBox.addView(row);
+        }
+    }
+}

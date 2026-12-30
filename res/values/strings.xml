@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">نفّذها</string>
+    <string name="service_name">نفّذها — التحكم الصوتي</string>
+    <string name="service_desc">يقرأ عناصر الشاشة الظاهرة وينفّذ أوامرك العربية: ضغط، كتابة، تمرير، وفتح تطبيقات. لا يسجّل ما تكتبه ولا كلمات المرور أبدًا.</string>
+</resources>
