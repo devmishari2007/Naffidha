@@ -5,8 +5,8 @@
 
     <!-- Hearing the user's spoken commands. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Only for the optional visual mode: Gemini generateContent with the
-         user's own key. Local mode sends nothing anywhere. -->
+    <!-- Only for the explicit optional cloud modes with the user's
+         own key. Default fully-offline mode sends nothing anywhere. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Floating pill + confirmation cards (special access, user-granted). -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -22,6 +22,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Showing the live piano-session notification with its stop action. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- «شغّل الكشاف» torch control, fully offline. -->
+    <uses-permission android:name="android.permission.FLASHLIGHT" />
+    <!-- «فعّل عدم الإزعاج» after the user grants policy access once. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
     <application
         android:label="@string/app_name"

@@ -13,7 +13,12 @@ public final class CommandParser {
         BACK, HOME, RECENTS, NOTIFICATIONS, ALARM, TIMER,
         GOOGLE_SEARCH, YOUTUBE_SEARCH, OPEN_LINK, READ_SCREEN, STOP,
         OPEN_THEN_ASK, VOLUME_UP, VOLUME_DOWN, VOLUME_MUTE,
-        WIFI_PANEL, BLUETOOTH_PANEL, DIAL, PLAY_PIANO, STOP_PIANO, UNKNOWN
+        WIFI_PANEL, BLUETOOTH_PANEL, DIAL, PLAY_PIANO, STOP_PIANO,
+        FLASHLIGHT_ON, FLASHLIGHT_OFF, MEDIA_PLAY_PAUSE, MEDIA_NEXT,
+        MEDIA_PREV, SCREENSHOT, LOCK_SCREEN, SPLIT_SCREEN, DND,
+        AIRPLANE_SETTINGS, HOTSPOT_SETTINGS, SETTINGS_PAGE, TIME_NOW,
+        DATE_NOW, CALC, FIND_ON_SCREEN, TAP_COLOR, TAP_POSITION,
+        TEACH_ROUTINE, RUN_ROUTINE, SLEEP_MODE, WORK_MODE, UNKNOWN
     }
 
     public static final class Parsed {
@@ -94,6 +99,10 @@ public final class CommandParser {
         // ---- piano game: play it for me / stop playing
         Parsed piano = parsePiano(p.original);
         if (piano != null) return piano;
+
+        // ---- v1.4 offline strength (teach, device, media, calc…)
+        Parsed offline = parseOffline(p, n, padded);
+        if (offline != null) return offline;
 
         // ---- compound open-then-ask
         String[] askMarkers = {" واساله ", " واسالها ", " واسال ", " وقل له ", " وقله ",
@@ -338,6 +347,222 @@ public final class CommandParser {
 
         p.type = Type.UNKNOWN;
         return p;
+    }
+
+
+    // ------------------------------------------------- v1.4 offline intents
+
+    /**
+     * Strong offline intents, dialect + Fusha. Returns null when the
+     * phrase is none of these so older parsing continues unchanged.
+     */
+    private static Parsed parseOffline(Parsed p, String n, String padded) {
+        // «علّمها» teach a routine
+        if (Arabic.containsAny(padded, " علمها روتين ", " علمني روتين ",
+                " علمها ", " سجل روتين ", " روتين جديد ", " علمها حركه ",
+                " teach routine ")
+                || n.startsWith("علمها")) {
+            p.type = Type.TEACH_ROUTINE;
+            return p;
+        }
+        // Run a taught routine by name: شغّل روتين النوم / نفّذ روتين الشغل
+        if (padded.contains(" روتين ")) {
+            String name = Routines.stripRoutineFiller(n);
+            if (!name.isEmpty() && !name.equals(n)) {
+                p.type = Type.RUN_ROUTINE;
+                p.arg = name;
+                return p;
+            }
+        }
+        // Preset modes
+        if (Arabic.containsAny(padded, " وضع النوم ", " وقت النوم ",
+                " جهز النوم ", " sleep mode ")) {
+            p.type = Type.SLEEP_MODE;
+            Arabic.Clock c = Arabic.parseClock(n);
+            if (c != null) { p.hour = c.hour; p.minute = c.minute; }
+            return p;
+        }
+        if (Arabic.containsAny(padded, " وضع الشغل ", " وضع العمل ",
+                " وقت الشغل ", " work mode ")) {
+            p.type = Type.WORK_MODE;
+            return p;
+        }
+        // Flashlight
+        if (Arabic.containsAny(padded, " الكشاف ", " كشاف ", " الفلاش ",
+                " فلاش ", " المصباح ", " flashlight ", " torch ")) {
+            if (Arabic.containsAny(padded, " طفي ", " اطفي ", " اقفل ",
+                    " سكر ", " اغلق ", " off ")) {
+                p.type = Type.FLASHLIGHT_OFF;
+            } else {
+                p.type = Type.FLASHLIGHT_ON;
+            }
+            return p;
+        }
+        // Media transport (before YouTube/open so «شغّل الموسيقي» plays)
+        if (Arabic.containsAny(padded, " الاغنيه اللي بعدها ", " الاغنيه التاليه ",
+                " المقطع اللي بعده ", " اللي بعدها ", " التالي ", " next song ",
+                " next track ")) {
+            p.type = Type.MEDIA_NEXT;
+            return p;
+        }
+        if (Arabic.containsAny(padded, " الاغنيه اللي قبلها ", " الاغنيه السابقه ",
+                " المقطع اللي قبله ", " اللي قبلها ", " السابق ",
+                " previous song ")) {
+            p.type = Type.MEDIA_PREV;
+            return p;
+        }
+        if (Arabic.containsAny(padded, " وقف الموسيقي ", " اوقف الموسيقي ",
+                " وقف الاغنيه ", " شغل الموسيقي ", " كمل الموسيقي ",
+                " شغل الاغنيه ", " وقف التشغيل ", " كمل التشغيل ",
+                " pause music ", " play music ")
+                && n.split(" ").length <= 4) {
+            p.type = Type.MEDIA_PLAY_PAUSE;
+            return p;
+        }
+        // Screenshot / lock / split
+        if (Arabic.containsAny(padded, " لقطه شاشه ", " لقطة شاشة ",
+                " صور الشاشه ", " خد لقطه ", " خذ لقطه ", " سكرين شوت ",
+                " screenshot ")) {
+            p.type = Type.SCREENSHOT;
+            return p;
+        }
+        if (Arabic.containsAny(padded, " اقفل الشاشه ", " قفل الشاشه ",
+                " اقفل الهاتف ", " اقفل الجوال ", " lock screen ")) {
+            p.type = Type.LOCK_SCREEN;
+            return p;
+        }
+        if (Arabic.containsAny(padded, " تقسيم الشاشه ", " قسم الشاشه ",
+                " شاشه مقسمه ", " split screen ")) {
+            p.type = Type.SPLIT_SCREEN;
+            return p;
+        }
+        // Do not disturb / airplane / hotspot (honest system pages)
+        if (Arabic.containsAny(padded, " عدم الازعاج ", " لا تزعجني ",
+                " وضع الصامت ", " do not disturb ")) {
+            p.type = Type.DND;
+            return p;
+        }
+        if (Arabic.containsAny(padded, " وضع الطيران ", " الطيران ",
+                " airplane mode ")) {
+            p.type = Type.AIRPLANE_SETTINGS;
+            return p;
+        }
+        if (Arabic.containsAny(padded, " نقطه الاتصال ", " نقطة الاتصال ",
+                " الهوت سبوت ", " hotspot ", " tethering ")) {
+            p.type = Type.HOTSPOT_SETTINGS;
+            return p;
+        }
+        // Specific settings pages: افتح إعدادات البطارية / إعدادات الشاشة…
+        String settingsPage = matchSettingsPage(n, padded);
+        if (settingsPage != null) {
+            p.type = Type.SETTINGS_PAGE;
+            p.arg = settingsPage;
+            return p;
+        }
+        // Time / date (before alarm: «كم الساعة» is a question)
+        if (Arabic.containsAny(padded, " كم الساعه ", " الساعه كم ",
+                " وش الوقت ", " ايش الوقت ", " ما الوقت ", " كم الوقت ",
+                " what time ")) {
+            p.type = Type.TIME_NOW;
+            return p;
+        }
+        if (Arabic.containsAny(padded, " وش التاريخ ", " ايش التاريخ ",
+                " ما التاريخ ", " تاريخ اليوم ", " اي يوم اليوم ",
+                " وش اليوم ", " what date ")) {
+            p.type = Type.DATE_NOW;
+            return p;
+        }
+        // Spoken arithmetic
+        if (SpokenCalc.looksLikeCalc(n)) {
+            p.type = Type.CALC;
+            p.arg = n;
+            return p;
+        }
+        // Tap a colour / tap a spoken position (pixel vision, offline)
+        if (firstTokenIn(n, "اضغط", "اضغطي", "انقر", "دوس", "tap", "click")) {
+            String color = ColorFinder.colorKey(n);
+            if (color != null && (padded.contains(" لون ")
+                    || padded.contains(" اللون ") || n.split(" ").length <= 4)) {
+                p.type = Type.TAP_COLOR;
+                p.arg = color;
+                return p;
+            }
+            String pos = matchPosition(n, padded);
+            if (pos != null) {
+                p.type = Type.TAP_POSITION;
+                p.arg = pos;
+                return p;
+            }
+        }
+        // Where is a button/element: وين زر الإرسال / دور على زر كذا
+        String find = matchFindOnScreen(n, padded);
+        if (find != null) {
+            p.type = Type.FIND_ON_SCREEN;
+            p.arg = find;
+            return p;
+        }
+        return null;
+    }
+
+    private static String matchSettingsPage(String n, String padded) {
+        if (!padded.contains(" اعدادات ") && !n.startsWith("اعدادات")) {
+            return null;
+        }
+        String[][] topics = {
+            {"wifi", "الواي فاي", "الوايفاي", "الشبكه", "الشبكة"},
+            {"bluetooth", "البلوتوث"},
+            {"battery", "البطاريه", "البطارية"},
+            {"storage", "التخزين", "المساحه", "المساحة", "الذاكره"},
+            {"display", "الشاشه", "الشاشة", "العرض", "السطوع"},
+            {"sound", "الصوت", "الاصوات"},
+            {"apps", "التطبيقات"},
+            {"accessibility", "امكانيه الوصول", "إمكانية الوصول"},
+            {"security", "الامان", "الأمان", "الحمايه"},
+            {"location", "الموقع", "المكان"},
+            {"date", "التاريخ والوقت", "الوقت والتاريخ"},
+        };
+        for (String[] topic : topics) {
+            for (int i = 1; i < topic.length; i++) {
+                if (padded.contains(" " + Arabic.normalize(topic[i]) + " ")
+                        || padded.contains(" " + Arabic.normalize(topic[i]))) {
+                    return topic[0];
+                }
+            }
+        }
+        return "main";
+    }
+
+    /** Spoken screen position -> "fx,fy" fractions, or null. */
+    private static String matchPosition(String n, String padded) {
+        boolean top = Arabic.containsAny(padded, " فوق ", " اعلى ", " أعلى ",
+                " top ");
+        boolean bottom = Arabic.containsAny(padded, " تحت ", " اسفل ",
+                " أسفل ", " bottom ");
+        boolean right = Arabic.containsAny(padded, " يمين ", " right ");
+        boolean left = Arabic.containsAny(padded, " يسار ", " شمال ", " left ");
+        boolean center = Arabic.containsAny(padded, " النص ", " الوسط ",
+                " المنتصف ", " center ", " middle ");
+        if (!top && !bottom && !right && !left && !center) return null;
+        float fx = center && !right && !left ? 0.5f : right ? 0.85f : left ? 0.15f : 0.5f;
+        float fy = center && !top && !bottom ? 0.5f : top ? 0.15f : bottom ? 0.85f : 0.5f;
+        return fx + "," + fy;
+    }
+
+    private static String matchFindOnScreen(String n, String padded) {
+        String[] prefixes = {
+            "وين زر ", "فين زر ", "اين زر ", "أين زر ",
+            "دور على زر ", "ابحث عن زر ", "وين اللي مكتوب عليه ",
+            "فين اللي مكتوب عليه ",
+        };
+        for (String pre : prefixes) {
+            String np = Arabic.normalize(pre);
+            if (n.startsWith(np + " ") || n.equals(np)) {
+                String rest = n.substring(np.length()).trim();
+                rest = stripTapFiller(rest);
+                if (!rest.isEmpty()) return rest;
+            }
+        }
+        return null;
     }
 
     // ---------------------------------------------------------- piano game

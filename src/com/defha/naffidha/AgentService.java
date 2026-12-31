@@ -49,9 +49,48 @@ public class AgentService extends AccessibilityService {
         return super.onUnbind(intent);
     }
 
+    /**
+     * «علّمها» recording hook. Only set while the user is explicitly
+     * teaching a routine; events carry coordinates/package/scroll
+     * deltas only — typed text and passwords are never read.
+     */
+    public interface Recorder {
+        void onRecordedEvent(int eventType, String packageName,
+                             Rect bounds, int scrollDx, int scrollDy,
+                             boolean password);
+    }
+
+    private static volatile Recorder recorder;
+
+    public static void setRecorder(Recorder r) { recorder = r; }
+    public static boolean isRecording() { return recorder != null; }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // We read the tree on demand; no event recording at all.
+        Recorder r = recorder;
+        if (r == null || event == null) return;
+        int type = event.getEventType();
+        if (type != AccessibilityEvent.TYPE_VIEW_CLICKED
+                && type != AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
+                && type != AccessibilityEvent.TYPE_VIEW_SCROLLED
+                && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return;
+        }
+        String pkg = event.getPackageName() == null
+                ? "" : event.getPackageName().toString();
+        Rect bounds = new Rect();
+        boolean password = false;
+        AccessibilityNodeInfo source = event.getSource();
+        if (source != null) {
+            password = source.isPassword();
+            source.getBoundsInScreen(bounds);
+        }
+        int dx = 0, dy = 0;
+        try {
+            dx = event.getScrollDeltaX();
+            dy = event.getScrollDeltaY();
+        } catch (Exception ignored) {}
+        r.onRecordedEvent(type, pkg, bounds, dx, dy, password);
     }
 
     @Override
@@ -159,6 +198,16 @@ public class AgentService extends AccessibilityService {
         path.moveTo(x, y);
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, 60))
+                .build();
+        return dispatchGesture(gesture, null, null);
+    }
+
+    public boolean longTapAt(int x, int y, long holdMs) {
+        Path path = new Path();
+        path.moveTo(x, y);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(
+                        path, 0, Math.max(200, holdMs)))
                 .build();
         return dispatchGesture(gesture, null, null);
     }
@@ -425,6 +474,15 @@ public class AgentService extends AccessibilityService {
     public boolean recents() { return performGlobalAction(GLOBAL_ACTION_RECENTS); }
     public boolean notifications() {
         return performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+    }
+    public boolean takeScreenshotAction() {
+        return performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT);
+    }
+    public boolean lockScreen() {
+        return performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+    }
+    public boolean splitScreen() {
+        return performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN);
     }
 
     // ---------------------------------------------------------- screenshot

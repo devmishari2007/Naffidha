@@ -8,6 +8,10 @@ import com.defha.naffidha.Learned;
 import com.defha.naffidha.ModelSelect;
 import com.defha.naffidha.GeminiRequest;
 import com.defha.naffidha.PianoEngine;
+import com.defha.naffidha.OfflinePolicy;
+import com.defha.naffidha.Routines;
+import com.defha.naffidha.ColorFinder;
+import com.defha.naffidha.SpokenCalc;
 
 /** Host JVM tests for the pure classes. Run: see README. */
 public class TestMain {
@@ -616,6 +620,169 @@ public class TestMain {
             double fps = engine.measuredFps();
             check("v13 engine measured fps ~30", fps > 28 && fps < 33);
             eq("v13 engine frames counted", 31L, engine.framesAnalyzed());
+        }
+
+
+        // ---------- v1.4 offline policy guard ----------
+        check("v14 offline unknown never network",
+                OfflinePolicy.decide("local", false, true)
+                        == OfflinePolicy.Route.TEACH);
+        check("v14 offline known local",
+                OfflinePolicy.decide("local", true, false)
+                        == OfflinePolicy.Route.LOCAL);
+        check("v14 unknown mode offline",
+                OfflinePolicy.decide("whatever", false, true)
+                        == OfflinePolicy.Route.TEACH
+                        && !OfflinePolicy.mayUseNetwork("local"));
+        check("v14 smart explicit planner",
+                OfflinePolicy.decide("smart", false, true)
+                        == OfflinePolicy.Route.PLANNER);
+        check("v14 smart no key teaches",
+                OfflinePolicy.decide("smart", false, false)
+                        == OfflinePolicy.Route.TEACH);
+        check("v14 visual explicit",
+                OfflinePolicy.decide("visual", false, true)
+                        == OfflinePolicy.Route.VISUAL);
+
+        // ---------- v1.4 new intents dialect/Fusha ----------
+        eq("v14 teach", Type.TEACH_ROUTINE,
+                CommandParser.parse("علّمها روتين جديد").type);
+        eq("v14 teach dialect", Type.TEACH_ROUTINE,
+                CommandParser.parse("بدي تعلمها روتين جديد").type);
+        Parsed runRoutine = CommandParser.parse("شغّل روتين تجهيز الصباح");
+        check("v14 run routine", runRoutine.type == Type.RUN_ROUTINE
+                && runRoutine.arg.contains("تجهيز"));
+        eq("v14 flashlight on", Type.FLASHLIGHT_ON,
+                CommandParser.parse("شغّل الكشاف").type);
+        eq("v14 flashlight off", Type.FLASHLIGHT_OFF,
+                CommandParser.parse("طفي الفلاش").type);
+        eq("v14 media pause", Type.MEDIA_PLAY_PAUSE,
+                CommandParser.parse("وقف الموسيقى").type);
+        eq("v14 media next", Type.MEDIA_NEXT,
+                CommandParser.parse("الأغنية اللي بعدها").type);
+        eq("v14 media prev", Type.MEDIA_PREV,
+                CommandParser.parse("رجع الأغنية اللي قبلها").type);
+        eq("v14 screenshot", Type.SCREENSHOT,
+                CommandParser.parse("خذ لقطة شاشة").type);
+        eq("v14 lock", Type.LOCK_SCREEN,
+                CommandParser.parse("اقفل الشاشة").type);
+        eq("v14 split", Type.SPLIT_SCREEN,
+                CommandParser.parse("قسم الشاشة").type);
+        eq("v14 dnd", Type.DND,
+                CommandParser.parse("فعّل عدم الإزعاج").type);
+        eq("v14 airplane", Type.AIRPLANE_SETTINGS,
+                CommandParser.parse("افتح وضع الطيران").type);
+        eq("v14 hotspot", Type.HOTSPOT_SETTINGS,
+                CommandParser.parse("شغّل نقطة الاتصال").type);
+        Parsed batt = CommandParser.parse("افتح إعدادات البطارية");
+        check("v14 settings battery", batt.type == Type.SETTINGS_PAGE
+                && batt.arg.equals("battery"));
+        Parsed disp = CommandParser.parse("روح على إعدادات الشاشة");
+        check("v14 settings display", disp.type == Type.SETTINGS_PAGE
+                && disp.arg.equals("display"));
+        eq("v14 time", Type.TIME_NOW, CommandParser.parse("كم الساعة").type);
+        eq("v14 date", Type.DATE_NOW, CommandParser.parse("وش التاريخ اليوم").type);
+        eq("v14 sleep mode", Type.SLEEP_MODE,
+                CommandParser.parse("فعّل وضع النوم").type);
+        eq("v14 work mode", Type.WORK_MODE,
+                CommandParser.parse("بدي وضع الشغل").type);
+        Parsed find = CommandParser.parse("وين زر الإرسال");
+        check("v14 find button", find.type == Type.FIND_ON_SCREEN
+                && find.arg.contains("ارسال"));
+        Parsed tapColor = CommandParser.parse("اضغط على اللون الأحمر");
+        check("v14 tap color", tapColor.type == Type.TAP_COLOR
+                && tapColor.arg.equals("red"));
+        Parsed tapPos = CommandParser.parse("اضغط أعلى يمين");
+        check("v14 tap position", tapPos.type == Type.TAP_POSITION
+                && tapPos.arg.startsWith("0.85"));
+        // Named song still goes to YouTube, not media transport.
+        eq("v14 named song youtube", Type.YOUTUBE_SEARCH,
+                CommandParser.parse("شغّل أغنية فيروز").type);
+
+        // ---------- v1.4 spoken calc ----------
+        check("v14 calc words", SpokenCalc.evaluate(
+                Arabic.normalize("احسب خمسة زائد ثلاثة")) == 8);
+        check("v14 calc multiply dialect", SpokenCalc.evaluate(
+                Arabic.normalize("كم يساوي اتناشر في أربعة")) == 48);
+        check("v14 calc digits", SpokenCalc.evaluate(
+                Arabic.normalize("احسب ١٠٠ ناقص ٢٥")) == 75);
+        check("v14 calc precedence", SpokenCalc.evaluate(
+                Arabic.normalize("احسب اثنين زائد ثلاثة في أربعة")) == 14);
+        check("v14 calc compound number", SpokenCalc.evaluate(
+                Arabic.normalize("احسب خمسة وعشرين زائد خمسة")) == 30);
+        check("v14 calc division", SpokenCalc.evaluate(
+                Arabic.normalize("احسب عشرين مقسوم على أربعة")) == 5);
+        check("v14 calc not calc", Double.isNaN(SpokenCalc.evaluate(
+                Arabic.normalize("افتح واتساب"))));
+        eq("v14 calc format int", "48", SpokenCalc.format(48));
+        eq("v14 calc format frac", "2.5", SpokenCalc.format(2.5));
+        eq("v14 calc type", Type.CALC,
+                CommandParser.parse("احسب خمسة زائد ثلاثة").type);
+
+        // ---------- v1.4 routines model ----------
+        {
+            Routines.Routine r = new Routines.Routine();
+            r.name = "تجهيز الصباح";
+            r.steps.add(new Routines.Step(Routines.OPEN, 0, 0, 900));
+            r.steps.get(0).arg = "com.whatsapp";
+            r.steps.add(new Routines.Step(Routines.TAP, 0.5f, 0.8f, 700));
+            Routines.Step swipe = new Routines.Step(Routines.SWIPE, 0.5f, 0.7f, 500);
+            swipe.x2 = 0.5f; swipe.y2 = 0.3f;
+            r.steps.add(swipe);
+            // Unsafe step kinds and text never survive sanitize.
+            Routines.Step bad = new Routines.Step("type", 0.1f, 0.1f, 100);
+            bad.arg = "secret";
+            r.steps.add(bad);
+            String encoded = Routines.encode(
+                    java.util.Collections.singletonList(r));
+            check("v14 routine no text stored", !encoded.contains("secret"));
+            java.util.List<Routines.Routine> decoded = Routines.decode(encoded);
+            check("v14 routine roundtrip", decoded.size() == 1
+                    && decoded.get(0).steps.size() == 3
+                    && decoded.get(0).steps.get(0).arg.equals("com.whatsapp"));
+            check("v14 routine fuzzy match",
+                    Routines.match(decoded, "شغّل روتين تجهيز الصباح") != null);
+            check("v14 routine fuzzy near",
+                    Routines.match(decoded, "تجهيز الصباح") != null);
+            check("v14 routine no hijack",
+                    Routines.match(decoded, "افتح يوتيوب") == null);
+            check("v14 routine delay clamp",
+                    Routines.clampDelay(10) == 200
+                            && Routines.clampDelay(99999) == 8000);
+            java.util.List<Routines.Routine> renamed =
+                    Routines.rename(decoded, "تجهيز الصباح", "صباحي");
+            check("v14 routine rename",
+                    renamed.get(0).name.equals("صباحي"));
+            check("v14 routine remove",
+                    Routines.remove(renamed, "صباحي").isEmpty());
+            check("v14 routine total time", Routines.totalMs(decoded.get(0)) > 0);
+        }
+
+        // ---------- v1.4 colour finder ----------
+        {
+            int w = 200, h = 200;
+            int[] px = new int[w * h];
+            java.util.Arrays.fill(px, 0xFF202038);
+            // Small red blob top-left, big red button bottom-right.
+            for (int y = 10; y < 30; y++)
+                for (int x = 10; x < 30; x++) px[y * w + x] = 0xFFE03030;
+            for (int y = 130; y < 185; y++)
+                for (int x = 120; x < 190; x++) px[y * w + x] = 0xFFD82828;
+            ColorFinder.Hit hit = ColorFinder.largestCluster(px, w, h, "red");
+            check("v14 colour largest cluster", hit.found()
+                    && hit.x > 120 && hit.x < 190 && hit.y > 130 && hit.y < 185);
+            int[] green = new int[w * h];
+            java.util.Arrays.fill(green, 0xFF101018);
+            for (int y = 60; y < 120; y++)
+                for (int x = 60; x < 140; x++) green[y * w + x] = 0xFF28C050;
+            ColorFinder.Hit gHit = ColorFinder.largestCluster(green, w, h, "green");
+            check("v14 colour green", gHit.found()
+                    && Math.abs(gHit.x - 100) < 25 && Math.abs(gHit.y - 90) < 25);
+            check("v14 colour absent", !ColorFinder.largestCluster(
+                    green, w, h, "yellow").found());
+            eq("v14 colour key", "blue", ColorFinder.colorKey("اللون الأزرق"));
+            check("v14 colour match red", ColorFinder.matches(0xFFE03030, "red")
+                    && !ColorFinder.matches(0xFF3030E0, "red"));
         }
 
         System.out.println("Tests: " + passed + " passed, " + failed + " failed, "

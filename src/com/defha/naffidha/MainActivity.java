@@ -2,6 +2,7 @@ package com.defha.naffidha;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -39,8 +40,8 @@ public class MainActivity extends Activity {
     private final java.util.Map<String, TextView> plannerChips =
             new java.util.LinkedHashMap<>();
     private LinearLayout learnedBox;
-    private TextView localModelDetail;
-    private boolean localModelOpen;
+    private LinearLayout routinesBox;
+    private TextView offlineBadge;
 
     private static final class ProviderUi {
         String provider;
@@ -64,6 +65,43 @@ public class MainActivity extends Activity {
             statusView.setText(message);
             if (!busy) refreshHistory();
         }));
+        handleTeachIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleTeachIntent(intent);
+    }
+
+    /** After recording, ask the routine's spoken name and save it. */
+    private void handleTeachIntent(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra("teach_name", false)) return;
+        intent.removeExtra("teach_name");
+        java.util.List<Routines.Routine> pending =
+                Routines.decode(Prefs.pendingRoutineRaw(this));
+        if (pending.isEmpty()) return;
+        final Routines.Routine routine = pending.get(0);
+        EditText nameField = field("اسم الروتين… مثل: تجهيز الصباح", false);
+        new AlertDialog.Builder(this)
+                .setTitle("سمّ الروتين (" + routine.steps.size() + " خطوة)")
+                .setMessage("قل الاسم ذا بصوتك بعدها وأنفّذه أوفلاين دائمًا.")
+                .setView(nameField)
+                .setPositiveButton("احفظ", (d, w) -> {
+                    String name = nameField.getText().toString().trim();
+                    if (name.isEmpty()) name = "روتيني";
+                    routine.name = name;
+                    Prefs.saveRoutines(this,
+                            Routines.upsert(Prefs.routines(this), routine));
+                    Prefs.setPendingRoutineRaw(this, "");
+                    refreshRoutines();
+                    Toast.makeText(this, "حفظت روتين «" + name
+                            + "». قله بصوتك وأنفّذه.", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("إلغاء", (d, w) ->
+                        Prefs.setPendingRoutineRaw(this, ""))
+                .show();
     }
 
     @Override
@@ -73,6 +111,7 @@ public class MainActivity extends Activity {
         refreshMode();
         refreshProviders();
         refreshLearned();
+        refreshRoutines();
         refreshHistory();
         if (Settings.canDrawOverlays(this) && Prefs.pillVisible(this)) {
             Overlay.showPill();
@@ -123,11 +162,12 @@ public class MainActivity extends Activity {
         root.addView(heroCard());
         root.addView(permissionsCard());
         root.addView(commandCard());
+        root.addView(routinesCard());
         root.addView(pianoCard());
         root.addView(modeCard());
         root.addView(providersCard());
         root.addView(learnedCard());
-        root.addView(localModelCard());
+        root.addView(offlineCard());
         root.addView(safetyCard());
         root.addView(historyCard());
         // Developer credits and contact, same order as My Phone,
@@ -140,7 +180,9 @@ public class MainActivity extends Activity {
         root.addView(devCard);
 
         TextView privacy = Ui.text(this,
-                "خصوصيتك: المحلي لا يرسل شيئًا لأي مكان. مخطط الذكاء يرسل أمرك "
+                "خصوصيتك: وضع «أوفلاين كامل» الافتراضي لا يرسل شيئًا لأي مكان "
+                        + "ولا ينزّل مكتبات أو نماذج. الوضع السحابي اختياري مطفأ "
+                        + "افتراضيًا، وإن فعّلته بنفسك يرسل أمرك "
                         + "وأسماء العناصر الظاهرة فقط لمزودك وبمفتاحك، والبصري يرسل "
                         + "لقطة شاشة أيضًا. كلمات المرور ورموز التحقق لا تُكتب ولا "
                         + "تُحفظ ولا تُرسل أبدًا. لاعب البيانو يطلب موافقتك على "
@@ -165,7 +207,12 @@ public class MainActivity extends Activity {
                 "قل الأمر بالعربية… وأنا أنفّذه على هاتفك", 15, Ui.MUTED);
         subtitle.setGravity(Gravity.CENTER);
         card.addView(subtitle);
-        card.addView(Ui.spacer(this, 18));
+        card.addView(Ui.spacer(this, 10));
+        offlineBadge = Ui.text(this, "", 14, Ui.GREEN);
+        offlineBadge.setGravity(Gravity.CENTER);
+        offlineBadge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        card.addView(offlineBadge);
+        card.addView(Ui.spacer(this, 14));
 
         // Big mic button
         LinearLayout micWrap = new LinearLayout(this);
@@ -324,6 +371,12 @@ public class MainActivity extends Activity {
                 "اقرأ الشاشة",
                 "العب لعبة البيانو",
                 "فوت لي على لعبة البيانو والعب",
+                "شغّل الكشاف",
+                "كم الساعة",
+                "احسب خمسة زائد ثلاثة",
+                "اضغط على اللون الأحمر",
+                "علّمها روتين جديد",
+                "وضع النوم",
         };
         HorizontalScrollView chipsScroll = new HorizontalScrollView(this);
         chipsScroll.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -563,9 +616,9 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
-        localModeButton = modeButton(row, "محلي فقط", Prefs.MODE_LOCAL, true);
-        smartModeButton = modeButton(row, "ذكاء عند الحاجة", Prefs.MODE_SMART, true);
-        visualModeButton = modeButton(row, "ذكاء بصري", Prefs.MODE_VISUAL, false);
+        localModeButton = modeButton(row, "أوفلاين كامل", Prefs.MODE_LOCAL, true);
+        smartModeButton = modeButton(row, "سحابي عند الحاجة", Prefs.MODE_SMART, true);
+        visualModeButton = modeButton(row, "سحابي بصري", Prefs.MODE_VISUAL, false);
 
         card.addView(row);
         card.addView(Ui.spacer(this, 10));
@@ -892,41 +945,146 @@ public class MainActivity extends Activity {
         }
     }
 
-    private View localModelCard() {
+    private View offlineCard() {
         LinearLayout card = Ui.card(this);
-        card.addView(sectionTitle("نموذج ذكاء محلي كامل؟"));
+        card.addView(sectionTitle("قوة أوفلاين — بلا تنزيل"));
         card.addView(Ui.spacer(this, 8));
         TextView body = Ui.text(this,
-                "يُجهَّز لإصدار قادم: نموذج ذكاء يعمل على هاتفك بلا نت وبلا "
-                        + "مفتاح، بتنزيل يدوي تختاره أنت، ويفهم اللهجات العربية. "
-                        + "حاليًا الفهم المحلي بقواعد لهجية وفصحى موسعة، "
-                        + "ومخطط الذكاء المجاني للأوامر المعقدة، ولاعب البيانو "
-                        + "بمحرك بكسلات محلي لا يحتاج نموذجًا أصلًا.",
+                "كل شيء داخل التطبيق نفسه: فهم لهجة وفصحى، روتينات تعلّمها "
+                        + "بنفسك، رؤية بكسلات (بيانو وألوان)، كشاف وموسيقى "
+                        + "وحساب ووقت وإعدادات. ما في مكتبات ولا نماذج تُنزَّل، "
+                        + "والسحابي مطفأ افتراضيًا خلف اختيارك الصريح.\n"
+                        + Voice.engineLabel(this),
                 13, Ui.MUTED);
-        body.setLineSpacing(0, 1.3f);
+        body.setLineSpacing(0, 1.35f);
         card.addView(body);
+        return card;
+    }
+
+    // ------------------------------------------------------ «علّمها»
+
+    private View routinesCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(sectionTitle("علّمها — روتيناتك"));
+        card.addView(Ui.spacer(this, 6));
+        TextView hint = Ui.text(this,
+                "ما لا يعرفه المحرك علّمه مرة: اضغط «علّمها روتين جديد»، "
+                        + "سوّ حركاتك في التطبيقات (فتح، ضغط، تمرير)، اضغط "
+                        + "إيقاف في الحبة وسمّ الروتين. بعدها قل اسمه بصوتك "
+                        + "وأنفّذه أوفلاين دائمًا. ما أسجّل نصوصًا تكتبها ولا "
+                        + "كلمات مرور أبدًا.",
+                13, Ui.MUTED);
+        hint.setLineSpacing(0, 1.35f);
+        card.addView(hint);
+        card.addView(Ui.spacer(this, 12));
+
+        TextView teach = Ui.primaryButton(this, "علّمها روتين جديد");
+        teach.setOnClickListener(v -> Executor.startRecording());
+        card.addView(teach);
+        card.addView(Ui.spacer(this, 12));
+
+        routinesBox = new LinearLayout(this);
+        routinesBox.setOrientation(LinearLayout.VERTICAL);
+        routinesBox.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        card.addView(routinesBox);
+        card.addView(Ui.spacer(this, 6));
+
+        TextView workLabel = Ui.text(this,
+                "تطبيقات «وضع الشغل» (افصل بفاصلة)", 14, Ui.TEXT);
+        card.addView(workLabel);
+        card.addView(Ui.spacer(this, 6));
+        EditText workField = field("واتساب، تيليجرام", false);
+        workField.setText(Prefs.workApps(this));
+        workField.setOnFocusChangeListener((v, hasFocus) -> {
+            if (!hasFocus) {
+                Prefs.setWorkApps(this, workField.getText().toString());
+            }
+        });
+        card.addView(workField);
         card.addView(Ui.spacer(this, 10));
 
-        TextView toggle = Ui.softButton(this, "وش بيكون فيه؟");
-        toggle.setOnClickListener(v -> {
-            localModelOpen = !localModelOpen;
-            localModelDetail.setVisibility(localModelOpen ? View.VISIBLE : View.GONE);
-            toggle.setText(localModelOpen ? "إخفاء الشرح" : "وش بيكون فيه؟");
+        TextView sleepLabel = Ui.text(this,
+                "منبه «وضع النوم» (ساعة:دقيقة، فارغ = بلا منبه)", 14, Ui.TEXT);
+        card.addView(sleepLabel);
+        card.addView(Ui.spacer(this, 6));
+        EditText sleepField = field("7:00", false);
+        sleepField.setText(Prefs.sleepAlarm(this));
+        sleepField.setOnFocusChangeListener((v, hasFocus) -> {
+            if (!hasFocus) {
+                Prefs.setSleepAlarm(this, sleepField.getText().toString());
+            }
         });
-        card.addView(toggle);
-
-        localModelDetail = Ui.text(this,
-                "المتوقع: تنزيل يدوي مرة وحدة بحجم تقريبي ١–١.٥ غيغابايت "
-                        + "تضغطه أنت بنفسك (لا تنزيل تلقائي أبدًا)، فهم للهجات "
-                        + "العربية والفصحى، وتخطيط أوامر معقدة بلا إنترنت. "
-                        + "المقابل الصادق: أبطأ من مخطط الذكاء المجاني ويستهلك "
-                        + "بطارية ومساحة أكثر، فالمحلي السريع يبقى أولًا دائمًا.",
-                13, Ui.MUTED);
-        localModelDetail.setLineSpacing(0, 1.3f);
-        localModelDetail.setVisibility(View.GONE);
-        card.addView(Ui.spacer(this, 8));
-        card.addView(localModelDetail);
+        card.addView(sleepField);
+        refreshRoutines();
         return card;
+    }
+
+    private void refreshRoutines() {
+        if (routinesBox == null) return;
+        routinesBox.removeAllViews();
+        java.util.List<Routines.Routine> routines = Prefs.routines(this);
+        if (routines.isEmpty()) {
+            routinesBox.addView(Ui.text(this,
+                    "لسا ما علّمتني روتينًا. أول روتين تعلّمه يصير يستجيب "
+                            + "لصوتك أوفلاين على طول.",
+                    13, Ui.MUTED));
+            return;
+        }
+        for (Routines.Routine routine : routines) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(Ui.rounded(Ui.CARD_SOFT, 12, this));
+            int pad = Ui.dp(this, 10);
+            row.setPadding(pad, pad, pad, pad);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = Ui.dp(this, 8);
+            row.setLayoutParams(rowLp);
+
+            TextView label = Ui.text(this,
+                    "«" + routine.name + "» — " + routine.steps.size() + " خطوة",
+                    14, Ui.TEXT);
+            label.setLineSpacing(0, 1.25f);
+            row.addView(label, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView run = Ui.softButton(this, "تشغيل");
+            run.setTextSize(13);
+            run.setOnClickListener(v -> Executor.runRoutineByName(routine.name));
+            row.addView(run);
+
+            TextView rename = Ui.softButton(this, "تسمية");
+            rename.setTextSize(13);
+            rename.setOnClickListener(v -> {
+                EditText nameField = field("اسم جديد", false);
+                nameField.setText(routine.name);
+                new AlertDialog.Builder(this)
+                        .setTitle("إعادة تسمية الروتين")
+                        .setView(nameField)
+                        .setPositiveButton("احفظ", (d, w) -> {
+                            Prefs.saveRoutines(this, Routines.rename(
+                                    Prefs.routines(this), routine.name,
+                                    nameField.getText().toString()));
+                            refreshRoutines();
+                        })
+                        .setNegativeButton("إلغاء", null)
+                        .show();
+            });
+            row.addView(rename);
+
+            TextView delete = Ui.softButton(this, "حذف");
+            delete.setTextSize(13);
+            delete.setOnClickListener(v -> {
+                Prefs.saveRoutines(this,
+                        Routines.remove(Prefs.routines(this), routine.name));
+                refreshRoutines();
+            });
+            row.addView(delete);
+            routinesBox.addView(row);
+        }
     }
 
     private View safetyCard() {
@@ -1058,9 +1216,18 @@ public class MainActivity extends Activity {
                     + "يرسل أمرك وأسماء العناصر الظاهرة فقط (بلا لقطة) لمزودك "
                     + "المختار بمفتاحك المجاني ويخطط الخطوات، مع تأكيد الخطر.");
         } else {
-            modeDesc.setText("يفهم كلامك الطبيعي باللهجة والفصحى فورًا بلا مفتاح "
-                    + "وبلا إنترنت: فتح تطبيقات، متجر، كتابة وإرسال، منبه، صوت، "
-                    + "قراءة الشاشة. لا شيء يغادر هاتفك.");
+            modeDesc.setText("الافتراضي: أوفلاين كامل. يفهم اللهجة والفصحى "
+                    + "وينفّذ على هاتفك فقط — بلا مفتاح، بلا تنزيل مكتبات أو "
+                    + "نماذج، ولا طلب شبكة واحد من التطبيق. الأمر اللي ما يعرفه "
+                    + "يعلّمك «علّمها» بدل ما يرسله لأي مكان.\n"
+                    + Voice.engineLabel(this));
+        }
+        if (offlineBadge != null) {
+            boolean offline = Prefs.isOffline(this);
+            offlineBadge.setText(offline
+                    ? "● أوفلاين كامل — لا شيء يغادر هاتفك"
+                    : "● وضع سحابي اخترته بنفسك");
+            offlineBadge.setTextColor(offline ? Ui.GREEN : Ui.AMBER);
         }
     }
 

@@ -234,7 +234,10 @@ public final class Overlay {
      */
     public static void setPillListening(String partialText) {
         String partial = partialText == null ? "" : partialText.trim();
-        String label = partial.isEmpty() ? "أسمعك… تكلّم" : "أسمعك: " + partial;
+        String label = partial.isEmpty()
+                ? (appCtx != null && Prefs.isOffline(appCtx)
+                        ? "أسمعك… تكلّم • أوفلاين" : "أسمعك… تكلّم")
+                : "أسمعك: " + partial;
         setPill(label, true, Ui.CYAN);
         MAIN.post(() -> {
             if (pillMic != null) pillMic.setPulsing(true);
@@ -243,6 +246,12 @@ public final class Overlay {
                 pillLabel.setMaxLines(3);
             }
         });
+    }
+
+    /** Idle pill label carries the offline state honestly. */
+    public static String idleLabel() {
+        return appCtx != null && Prefs.isOffline(appCtx)
+                ? "استماع • أوفلاين" : "استماع";
     }
 
     /** Pill states: listening partials, executing step, done, error. */
@@ -273,13 +282,13 @@ public final class Overlay {
     /** After finishing: show «تم» briefly, then shrink to the idle pill. */
     public static void pillDone(String message) {
         setPill(message == null || message.isEmpty() ? "تم" : message, false, Ui.GREEN);
-        shrinkRunnable = () -> setPill("استماع", false, Ui.CYAN);
+        shrinkRunnable = () -> setPill(idleLabel(), false, Ui.CYAN);
         MAIN.postDelayed(shrinkRunnable, 4000);
     }
 
     public static void pillError(String message) {
         setPill(message, false, Ui.RED);
-        shrinkRunnable = () -> setPill("استماع", false, Ui.CYAN);
+        shrinkRunnable = () -> setPill(idleLabel(), false, Ui.CYAN);
         MAIN.postDelayed(shrinkRunnable, 4000);
     }
 
@@ -443,6 +452,56 @@ public final class Overlay {
             }
             cardView = null;
         });
+    }
+
+    // -------------------------------------------------------- marker
+
+    private static View markerView;
+
+    /** Ring marker showing where an element/colour was found. */
+    public static void showMarker(final int cx, final int cy) {
+        MAIN.post(() -> {
+            if (appCtx == null || !canDraw()) return;
+            hideMarkerInternal();
+            final int size = Ui.dp(appCtx, 72);
+            markerView = new View(appCtx) {
+                @Override
+                protected void onDraw(Canvas canvas) {
+                    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(Ui.dp(appCtx, 4));
+                    paint.setColor(Ui.CYAN);
+                    canvas.drawCircle(getWidth() / 2f, getHeight() / 2f,
+                            getWidth() / 2f - Ui.dp(appCtx, 4), paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(getWidth() / 2f, getHeight() / 2f,
+                            Ui.dp(appCtx, 5), paint);
+                }
+            };
+            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                    size, size,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT);
+            params.gravity = Gravity.TOP | Gravity.START;
+            params.x = cx - size / 2;
+            params.y = cy - size / 2;
+            try {
+                wm.addView(markerView, params);
+                MAIN.postDelayed(Overlay::hideMarkerInternal, 2600);
+            } catch (Exception ignored) {
+                markerView = null;
+            }
+        });
+    }
+
+    private static void hideMarkerInternal() {
+        if (markerView != null && wm != null) {
+            try { wm.removeView(markerView); } catch (Exception ignored) {}
+        }
+        markerView = null;
     }
 
     // -------------------------------------------------- calibration lines

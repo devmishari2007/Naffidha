@@ -12,5 +12,9 @@ javac -encoding UTF-8 -d build/test-classes \
   src/com/defha/naffidha/ModelSelect.java \
   src/com/defha/naffidha/GeminiRequest.java \
   src/com/defha/naffidha/PianoEngine.java \
+  src/com/defha/naffidha/OfflinePolicy.java \
+  src/com/defha/naffidha/Routines.java \
+  src/com/defha/naffidha/ColorFinder.java \
+  src/com/defha/naffidha/SpokenCalc.java \
   tests/TestMain.java
 java -cp build/test-classes TestMain

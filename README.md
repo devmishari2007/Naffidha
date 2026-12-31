@@ -3,12 +3,14 @@
 **تحكّم صوتي عربي بهاتفك: قل الأمر بالعربية فينفّذه على الجهاز**
 **Arabic voice control for your phone: say the command, it runs on-device**
 
-الوضع المحلي يعمل فورًا بلا أي مفتاح وبلا إنترنت ويفهم الكلام الطبيعي
-باللهجة والفصحى. أوضاع الذكاء اختيارية وبمفتاحك أنت فقط.
+أوفلاين كامل افتراضيًا للجميع: لا مكتبات ولا نماذج قابلة للتحميل،
+ولا طلب شبكة واحد من التطبيق في الوضع الافتراضي، ويفهم الكلام الطبيعي
+باللهجة والفصحى. السحابي خيار صريح مطفأ افتراضيًا وبمفتاحك أنت فقط.
 
-Local mode works immediately with no key and no internet, understanding
-natural dialect and formal Arabic. AI modes are optional and use only
-your own key.
+Fully offline by default for everyone: no downloadable libraries or
+models, and not a single network request from the app in the default
+mode, understanding natural dialect and formal Arabic. Cloud modes are
+an explicit opt-in, off by default, and use only your own key.
 
 ## المزايا / Features
 
@@ -40,6 +42,28 @@ your own key.
   model, with saved calibration and an in-app demo/training screen.
   Screen capture needs Android consent each session; frames are
   analysed in memory and never saved or sent.
+- **أوفلاين كامل و«علّمها» (v1.4)**: مؤشر «أوفلاين كامل» في الواجهة
+  والحبة، والأمر غير المفهوم يعرض التعليم والأمثلة بدل إرساله لأي
+  مكان. «علّمها» تسجّل روتيناتك (فتح تطبيقات، نقرات بإحداثيات نسبية،
+  تمرير، توقيتات) بلا تسجيل نصوص مكتوبة أو كلمات مرور أبدًا، وتسمّيها
+  بعبارة تستدعيها بصوتك بمطابقة ضبابية وإيقاف فوري.
+- **Fully offline and "teach it" routines (v1.4)**: a "fully offline"
+  indicator in the UI and pill; an ununderstood command offers teaching
+  and examples instead of being sent anywhere. Record your own routines
+  (app opens, relative-coordinate taps, swipes, timings) — never typed
+  text or passwords — name them with a phrase, and replay them by voice
+  with fuzzy matching and instant stop.
+- **نوايا أوفلاين قوية ورؤية ألوان (v1.4)**: كشاف فعلي، موسيقى، لقطة
+  شاشة، قفل، تقسيم شاشة، عدم إزعاج بعد صلاحية مرة وحدة، صفحات
+  إعدادات محددة، ساعة/تاريخ، حساب منطوق بالأعداد العربية، «وين زر
+  كذا» مع علامة مكان، وضعا نوم/شغل قابلان للتعديل، و«اضغط على اللون
+  الأحمر» يجد أكبر تجمع لوني وينقر مركزه — الإطارات في الذاكرة فقط.
+- **Strong offline intents and colour vision (v1.4)**: real flashlight,
+  music controls, screenshot, lock, split screen, Do Not Disturb after a
+  one-time grant, specific settings pages, time/date, spoken arithmetic
+  with Arabic number words, "where is that button" with a marker,
+  editable sleep/work modes, and "tap the red" finding the largest colour
+  cluster and tapping its centre — frames stay in memory only.
 
 ## الخصوصية وحدود الأمان / Privacy and safety limits
 
@@ -77,13 +101,15 @@ carry out your commands, which is a powerful permission.
   التطبيقات للحبة العائمة وبطاقات التأكيد، قائمة التطبيقات لمطابقة
   الأسماء على الجهاز، إنترنت لأوضاع الذكاء الاختيارية فقط، ومنبهات.
   لاعب البيانو يضيف خدمة أمامية وإشعارات لجلسة اللعب فقط، مع موافقة
-  التقاط شاشة من أندرويد كل جلسة.
+  التقاط شاشة من أندرويد كل جلسة. v1.4 يضيف الكشاف، وسياسة الإشعارات
+  لتبديل عدم الإزعاج بعد منحها مرة وحدة.
 - Permissions: microphone for your voice commands, accessibility to act,
   draw-over-apps for the floating pill and confirmation cards, app list to
   match names on-device, internet only for the optional AI modes, and
   alarms. The piano player adds a foreground service and notifications
   for the play session only, with Android screen-capture consent each
-  session.
+  session. v1.4 adds the flashlight and notification-policy access to
+  toggle Do Not Disturb after a one-time grant.
 
 نفّذها أداة شخصية لهاتفك أنت؛ لا تستخدمها للتحكم بهاتف شخص آخر دون
 علمه وموافقته الصريحة.

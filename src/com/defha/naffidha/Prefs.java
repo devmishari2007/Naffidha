@@ -51,20 +51,25 @@ public final class Prefs {
         return ctx.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
+    /**
+     * v1.4: fully offline is the default for everyone, including
+     * updaters who had a cloud mode. Cloud returns only when the user
+     * explicitly picks it again in «طريقة التنفيذ».
+     */
     public static String mode(Context ctx) {
+        if (!sp(ctx).getBoolean("mode_v14_set", false)) return MODE_LOCAL;
         String stored = sp(ctx).getString("mode", MODE_LOCAL);
-        // v1.1 migration: a v1.0 "local" user who saves any key gets
-        // "local, AI when needed" by default until they choose explicitly.
-        if (MODE_LOCAL.equals(stored) && !sp(ctx).getBoolean("mode_v11_set", false)
-                && hasAnyKey(ctx)) {
-            return MODE_SMART;
-        }
-        return stored;
+        return stored == null ? MODE_LOCAL : stored;
     }
 
     public static void setMode(Context ctx, String mode) {
         sp(ctx).edit().putString("mode", mode)
-                .putBoolean("mode_v11_set", true).apply();
+                .putBoolean("mode_v11_set", true)
+                .putBoolean("mode_v14_set", true).apply();
+    }
+
+    public static boolean isOffline(Context ctx) {
+        return !OfflinePolicy.mayUseNetwork(mode(ctx));
     }
 
     public static String plannerProvider(Context ctx) {
@@ -249,6 +254,53 @@ public final class Prefs {
         c.sensitivity = pianoSensitivity(ctx);
         c.tapDelayMs = pianoTapDelayMs(ctx);
         return c;
+    }
+
+    // ------------------------------------------------- taught routines
+
+    public static java.util.List<Routines.Routine> routines(Context ctx) {
+        return Routines.decode(sp(ctx).getString("routines", ""));
+    }
+
+    public static void saveRoutines(Context ctx,
+                                    java.util.List<Routines.Routine> routines) {
+        sp(ctx).edit().putString("routines", Routines.encode(routines)).apply();
+    }
+
+    /** Steps recorded but not yet named (survives leaving the app). */
+    public static String pendingRoutineRaw(Context ctx) {
+        String raw = sp(ctx).getString("routine_pending", "");
+        return raw == null ? "" : raw;
+    }
+
+    public static void setPendingRoutineRaw(Context ctx, String raw) {
+        if (raw == null || raw.isEmpty()) {
+            sp(ctx).edit().remove("routine_pending").apply();
+        } else {
+            sp(ctx).edit().putString("routine_pending", raw).apply();
+        }
+    }
+
+    /** Apps opened by «وضع الشغل», comma-separated spoken names. */
+    public static String workApps(Context ctx) {
+        String v = sp(ctx).getString("work_apps", "واتساب، تيليجرام");
+        return v == null ? "" : v;
+    }
+
+    public static void setWorkApps(Context ctx, String value) {
+        sp(ctx).edit().putString("work_apps",
+                value == null ? "" : value.trim()).apply();
+    }
+
+    /** Alarm time for «وضع النوم» as "H:MM", empty = no alarm. */
+    public static String sleepAlarm(Context ctx) {
+        String v = sp(ctx).getString("sleep_alarm", "7:00");
+        return v == null ? "" : v;
+    }
+
+    public static void setSleepAlarm(Context ctx, String value) {
+        sp(ctx).edit().putString("sleep_alarm",
+                value == null ? "" : value.trim()).apply();
     }
 
     // ------------------------------------------------------------- history

@@ -9,7 +9,13 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.app.NotificationManager;
+import android.graphics.Rect;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
+import android.view.KeyEvent;
+import android.view.accessibility.AccessibilityEvent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -148,6 +154,10 @@ public final class Executor {
     }
 
     public static void stop() {
+        if (recording) {
+            finishRecording();
+            return;
+        }
         stopRequested = true;
         generation++;
         Voice.cancel();
@@ -191,6 +201,16 @@ public final class Executor {
             runLocal(piano, gen, () -> {}, command);
             return;
         }
+        // A taught routine answers by its name, fully offline.
+        Routines.Routine taught = Routines.match(
+                Prefs.routines(appCtx), effective);
+        CommandParser.Parsed probe = CommandParser.parse(effective);
+        if (taught != null
+                && probe.type != CommandParser.Type.TEACH_ROUTINE
+                && probe.type != CommandParser.Type.STOP) {
+            runRoutine(taught, gen);
+            return;
+        }
         List<String> segments = CommandParser.splitSequence(effective);
         runSegments(segments, 0, gen, command);
     }
@@ -221,32 +241,28 @@ public final class Executor {
 
     private static void runUnknown(String command, int gen, Runnable next) {
         String mode = Prefs.mode(appCtx);
-        if (Prefs.MODE_VISUAL.equals(mode)) {
-            if (Prefs.hasKey(appCtx)) {
-                runVisual(command);
-            } else {
-                error("وضع الذكاء البصري يحتاج مفتاح Gemini الخاص بك. "
-                        + "الصقه في الإعدادات، أو جرّب أمرًا بسيطًا مثل: افتح المتجر");
-                next.run();
-            }
-            // Visual loop is async and owns the rest of the chain.
+        boolean hasKey = Prefs.MODE_VISUAL.equals(mode)
+                ? Prefs.hasKey(appCtx)
+                : Prefs.activePlannerProvider(appCtx) != null;
+        OfflinePolicy.Route route = OfflinePolicy.decide(mode, false, hasKey);
+        if (route == OfflinePolicy.Route.VISUAL) {
+            runVisual(command);
             return;
         }
-        if (Prefs.MODE_SMART.equals(mode)) {
-            String provider = Prefs.activePlannerProvider(appCtx);
-            if (provider != null) {
-                runPlanner(command, provider, gen, next);
-                return;
-            }
-            error("ما فهمت هذا الأمر محليًا. أضف مفتاحًا مجانيًا (Groq أو "
-                    + "OpenRouter) في الإعدادات لأفهم الأوامر المعقدة، أو جرّب: "
-                    + "«افتح المتجر»، «عاير منبه سبعة الصبح»");
-            next.run();
+        if (route == OfflinePolicy.Route.PLANNER) {
+            runPlanner(command, Prefs.activePlannerProvider(appCtx), gen, next);
             return;
         }
-        error("ما فهمت هذا الأمر محليًا. جرّب: «افتح المتجر»، "
-                + "«ابحث عن تطبيق…»، «عاير منبه سبعة الصبح»، "
-                + "أو فعّل «محلي، وذكاء عند الحاجة» بمفتاح مجاني.");
+        // Fully offline: never sent anywhere. Teach instead.
+        String msg = "ما فهمت «" + command + "» أوفلاين، وما أرسلته لأي مكان. "
+                + "علّمني إياه مرة وحدة: قل «علّمها روتين جديد» وسوّ الحركات "
+                + "بنفسك ثم اضغط إيقاف وسمّه، وبعدها أنفّذه بصوتك دائمًا. "
+                + "أو جرّب: «شغّل الكشاف»، «كم الساعة»، «احسب خمسة زائد ثلاثة»، "
+                + "«اضغط على اللون الأحمر».";
+        error(msg);
+        if (Overlay.canDraw()) {
+            Overlay.showTextCard("أوفلاين كامل — علّمها", msg);
+        }
         next.run();
     }
 
@@ -510,10 +526,531 @@ public final class Executor {
                 later(next, 300);
                 break;
             }
+            case FLASHLIGHT_ON:
+            case FLASHLIGHT_OFF: {
+                boolean on = p.type == CommandParser.Type.FLASHLIGHT_ON;
+                if (setFlashlight(on)) done(on ? "شغّلت الكشاف." : "طفّيت الكشاف.");
+                else error("ما قدرت أتحكم بالكشاف على هذا الهاتف.");
+                later(next, 300);
+                break;
+            }
+            case MEDIA_PLAY_PAUSE:
+            case MEDIA_NEXT:
+            case MEDIA_PREV: {
+                int key = p.type == CommandParser.Type.MEDIA_NEXT
+                        ? KeyEvent.KEYCODE_MEDIA_NEXT
+                        : p.type == CommandParser.Type.MEDIA_PREV
+                                ? KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                                : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                if (mediaKey(key)) {
+                    done(p.type == CommandParser.Type.MEDIA_NEXT ? "المقطع اللي بعده."
+                            : p.type == CommandParser.Type.MEDIA_PREV
+                                    ? "رجعت للمقطع اللي قبله."
+                                    : "شغّلت/وقّفت التشغيل.");
+                } else {
+                    error("ما قدرت أتحكم بالتشغيل.");
+                }
+                later(next, 300);
+                break;
+            }
+            case SCREENSHOT:
+            case LOCK_SCREEN:
+            case SPLIT_SCREEN: {
+                AgentService service = requireService();
+                if (service == null) { later(next, 300); break; }
+                boolean ok = p.type == CommandParser.Type.SCREENSHOT
+                        ? service.takeScreenshotAction()
+                        : p.type == CommandParser.Type.LOCK_SCREEN
+                                ? service.lockScreen()
+                                : service.splitScreen();
+                if (ok) {
+                    done(p.type == CommandParser.Type.SCREENSHOT ? "أخذت لقطة شاشة."
+                            : p.type == CommandParser.Type.LOCK_SCREEN
+                                    ? "قفلت الشاشة." : "قسّمت الشاشة.");
+                } else {
+                    error("النظام ما نفّذ هذا الإجراء على هذا الهاتف.");
+                }
+                later(next, 600);
+                break;
+            }
+            case DND: {
+                doNotDisturb();
+                later(next, 600);
+                break;
+            }
+            case AIRPLANE_SETTINGS: {
+                if (openPanel(Settings.ACTION_AIRPLANE_MODE_SETTINGS)) {
+                    done("فتحت إعدادات وضع الطيران — فعّله من هناك بنفسك، "
+                            + "النظام ما يسمح لي أبدّله مباشرة.");
+                } else error("ما قدرت أفتح إعدادات وضع الطيران.");
+                later(next, 600);
+                break;
+            }
+            case HOTSPOT_SETTINGS: {
+                if (openPanel("android.settings.TETHER_SETTINGS")
+                        || openPanel(Settings.ACTION_WIRELESS_SETTINGS)) {
+                    done("فتحت إعدادات نقطة الاتصال — فعّلها من هناك بنفسك.");
+                } else error("ما قدرت أفتح إعدادات نقطة الاتصال.");
+                later(next, 600);
+                break;
+            }
+            case SETTINGS_PAGE: {
+                if (openSettingsPage(p.arg)) done("فتحت صفحة الإعدادات.");
+                else error("ما قدرت أفتح صفحة الإعدادات.");
+                later(next, 600);
+                break;
+            }
+            case TIME_NOW: {
+                java.util.Calendar now = java.util.Calendar.getInstance();
+                String msg = spokenTime(now.get(java.util.Calendar.HOUR_OF_DAY),
+                        now.get(java.util.Calendar.MINUTE));
+                done(msg + ".");
+                speak(msg);
+                later(next, 300);
+                break;
+            }
+            case DATE_NOW: {
+                String msg = new java.text.SimpleDateFormat(
+                        "EEEE، d MMMM yyyy", new Locale("ar"))
+                        .format(new java.util.Date());
+                done("اليوم " + msg + ".");
+                speak("اليوم " + msg);
+                later(next, 300);
+                break;
+            }
+            case CALC: {
+                double value = SpokenCalc.evaluate(p.arg);
+                if (Double.isNaN(value)) {
+                    error("ما قدرت أحسبها. قل مثلًا: احسب خمسة زائد ثلاثة");
+                } else {
+                    String answer = SpokenCalc.format(value);
+                    done("الناتج " + answer + ".");
+                    speak("الناتج " + answer);
+                }
+                later(next, 300);
+                break;
+            }
+            case FIND_ON_SCREEN: {
+                AgentService service = requireService();
+                if (service == null) { later(next, 300); break; }
+                step("يدور على «" + p.arg + "»…");
+                AgentService.Node node = service.findByLabel(p.arg);
+                if (node == null) {
+                    error("ما لقيت «" + p.arg + "» على الشاشة الحالية.");
+                } else {
+                    Overlay.showMarker(node.centerX(), node.centerY());
+                    done("لقيته: «" + node.label() + "» — علّمت لك مكانه بدائرة.");
+                    speak("لقيت " + node.label());
+                }
+                later(next, 500);
+                break;
+            }
+            case TAP_COLOR: {
+                tapColor(p.arg, gen, next);
+                break;
+            }
+            case TAP_POSITION: {
+                AgentService service = requireService();
+                if (service == null) { later(next, 300); break; }
+                String[] f = p.arg.split(",");
+                int[] size = screenSize();
+                int x = (int) (Float.parseFloat(f[0]) * size[0]);
+                int y = (int) (Float.parseFloat(f[1]) * size[1]);
+                if (service.tapAt(x, y)) done("ضغطت هناك.");
+                else error("ما قدرت أضغط هناك.");
+                later(next, 500);
+                break;
+            }
+            case TEACH_ROUTINE: {
+                startRecording();
+                later(next, 300);
+                break;
+            }
+            case RUN_ROUTINE: {
+                Routines.Routine routine = Routines.match(
+                        Prefs.routines(appCtx), p.arg);
+                if (routine == null) {
+                    error("ما عندي روتين باسم «" + p.arg + "». علّمني إياه أولًا "
+                            + "بقول: علّمها روتين جديد");
+                    later(next, 300);
+                } else {
+                    runRoutine(routine, gen);
+                    later(next, 300);
+                }
+                break;
+            }
+            case SLEEP_MODE: {
+                sleepMode(p);
+                later(next, 800);
+                break;
+            }
+            case WORK_MODE: {
+                workMode(gen);
+                later(next, 800);
+                break;
+            }
             default:
                 error("ما فهمت هذا الأمر محليًا. جرّب: «افتح المتجر» أو فعّل الذكاء عند الحاجة.");
                 later(next, 300);
         }
+    }
+
+
+    // ------------------------------------------- v1.4 offline strength
+
+    private static boolean flashlightOn;
+
+    private static boolean setFlashlight(boolean on) {
+        try {
+            CameraManager cm = (CameraManager)
+                    appCtx.getSystemService(Context.CAMERA_SERVICE);
+            if (cm == null) return false;
+            for (String id : cm.getCameraIdList()) {
+                Boolean flash = cm.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                if (flash != null && flash) {
+                    cm.setTorchMode(id, on);
+                    flashlightOn = on;
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean isFlashlightOn() { return flashlightOn; }
+
+    private static boolean mediaKey(int keyCode) {
+        try {
+            AudioManager am = (AudioManager)
+                    appCtx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            am.dispatchMediaKeyEvent(
+                    new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+            am.dispatchMediaKeyEvent(
+                    new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** DND: toggle when policy access is granted, else honest page. */
+    private static void doNotDisturb() {
+        try {
+            NotificationManager nm = (NotificationManager)
+                    appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && nm.isNotificationPolicyAccessGranted()) {
+                boolean on = nm.getCurrentInterruptionFilter()
+                        != NotificationManager.INTERRUPTION_FILTER_ALL;
+                nm.setInterruptionFilter(on
+                        ? NotificationManager.INTERRUPTION_FILTER_ALL
+                        : NotificationManager.INTERRUPTION_FILTER_PRIORITY);
+                done(on ? "طفيت عدم الإزعاج." : "فعّلت عدم الإزعاج.");
+                return;
+            }
+        } catch (Exception ignored) {}
+        if (openPanel(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) {
+            done("فتحت صفحة صلاحية عدم الإزعاج — امنح «نفّذها» الصلاحية "
+                    + "مرة وحدة وبعدها أبدّله بصوتك مباشرة.");
+        } else {
+            error("ما قدرت أفتح إعدادات عدم الإزعاج.");
+        }
+    }
+
+    private static boolean openSettingsPage(String topic) {
+        String action;
+        switch (topic == null ? "" : topic) {
+            case "wifi": action = Settings.ACTION_WIFI_SETTINGS; break;
+            case "bluetooth": action = Settings.ACTION_BLUETOOTH_SETTINGS; break;
+            case "battery": action = Settings.ACTION_BATTERY_SAVER_SETTINGS; break;
+            case "storage": action = Settings.ACTION_INTERNAL_STORAGE_SETTINGS; break;
+            case "display": action = Settings.ACTION_DISPLAY_SETTINGS; break;
+            case "sound": action = Settings.ACTION_SOUND_SETTINGS; break;
+            case "apps": action = Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS; break;
+            case "accessibility": action = Settings.ACTION_ACCESSIBILITY_SETTINGS; break;
+            case "security": action = Settings.ACTION_SECURITY_SETTINGS; break;
+            case "location": action = Settings.ACTION_LOCATION_SOURCE_SETTINGS; break;
+            case "date": action = Settings.ACTION_DATE_SETTINGS; break;
+            default: action = Settings.ACTION_SETTINGS;
+        }
+        return openPanel(action) || openPanel(Settings.ACTION_SETTINGS);
+    }
+
+    /**
+     * «اضغط على اللون الأحمر»: one accessibility screenshot, analysed
+     * in memory by ColorFinder, largest cluster tapped. The frame is
+     * never saved or sent.
+     */
+    private static void tapColor(String colorKey, int gen, Runnable next) {
+        AgentService service = requireService();
+        if (service == null) { later(next, 300); return; }
+        step("يدور على اللون…");
+        new Thread(() -> {
+            boolean wasVisible = Overlay.hideForScreenshot();
+            Bitmap shot = service.screenshotBlocking(4000);
+            Overlay.restoreAfterScreenshot(wasVisible);
+            if (!alive(gen)) return;
+            if (shot == null) {
+                MAIN.post(() -> {
+                    error("ما قدرت ألتقط الشاشة للبحث عن اللون.");
+                    later(next, 300);
+                });
+                return;
+            }
+            int w = shot.getWidth(), h = shot.getHeight();
+            int[] pixels = new int[w * h];
+            shot.getPixels(pixels, 0, w, 0, 0, w, h);
+            shot.recycle();
+            ColorFinder.Hit hit = ColorFinder.largestCluster(pixels, w, h, colorKey);
+            MAIN.post(() -> {
+                if (!alive(gen)) return;
+                if (!hit.found()) {
+                    error("ما لقيت تجمعًا واضحًا لهذا اللون على الشاشة.");
+                } else {
+                    Overlay.showMarker(hit.x, hit.y);
+                    if (service.tapAt(hit.x, hit.y)) {
+                        done("ضغطت على أكبر تجمع للون.");
+                    } else {
+                        error("لقيت اللون وعلّمته، بس ما قدرت أضغط.");
+                    }
+                }
+                later(next, 600);
+            });
+        }, "naffidha-color").start();
+    }
+
+    private static void sleepMode(CommandParser.Parsed p) {
+        step("يجهّز وضع النوم…");
+        doNotDisturb();
+        int hour = p.hour, minute = p.minute;
+        if (hour < 0) {
+            String saved = Prefs.sleepAlarm(appCtx);
+            try {
+                String[] f = saved.split(":");
+                hour = Integer.parseInt(f[0].trim());
+                minute = f.length > 1 ? Integer.parseInt(f[1].trim()) : 0;
+            } catch (Exception e) {
+                hour = -1;
+            }
+        }
+        if (hour >= 0 && hour <= 23) {
+            if (setAlarm(hour, minute)) {
+                status("وضع النوم: عدم إزعاج + منبه "
+                        + spokenTime(hour, minute) + ".", false);
+                speak("تصبح على خير. المنبه " + spokenTime(hour, minute));
+            }
+        }
+    }
+
+    private static void workMode(int gen) {
+        String raw = Prefs.workApps(appCtx);
+        List<String> apps = new ArrayList<>();
+        for (String part : raw.split("[،,]")) {
+            if (!part.trim().isEmpty()) apps.add(part.trim());
+        }
+        if (apps.isEmpty()) {
+            error("ما حددت تطبيقات الشغل بعد. اكتبها في بطاقة «علّمها» "
+                    + "داخل التطبيق.");
+            return;
+        }
+        step("يجهّز وضع الشغل…");
+        openWorkApp(apps, 0, gen);
+    }
+
+    private static void openWorkApp(List<String> apps, int index, int gen) {
+        if (!alive(gen) || index >= apps.size()) {
+            if (alive(gen)) done("جهّزت وضع الشغل: فتحت " + apps.size() + " تطبيق.");
+            return;
+        }
+        openApp(apps.get(index));
+        MAIN.postDelayed(() -> openWorkApp(apps, index + 1, gen), 1600);
+    }
+
+    // ------------------------------------------------- «علّمها» routines
+
+    private static volatile boolean recording;
+    private static final List<Routines.Step> recordedSteps = new ArrayList<>();
+    private static long lastRecordedAt;
+    private static String lastRecordedPackage = "";
+
+    public static boolean isRecording() { return recording; }
+    public static int recordedStepCount() {
+        synchronized (recordedSteps) { return recordedSteps.size(); }
+    }
+
+    /**
+     * Start teaching: record the user's own taps/swipes/app opens via
+     * accessibility events. Coordinates and packages only — typed
+     * text and passwords are never recorded.
+     */
+    public static void startRecording() {
+        init(appCtx);
+        AgentService service = requireService();
+        if (service == null) return;
+        synchronized (recordedSteps) { recordedSteps.clear(); }
+        lastRecordedAt = System.currentTimeMillis();
+        lastRecordedPackage = "";
+        recording = true;
+        AgentService.setRecorder((type, pkg, bounds, dx, dy, password) -> {
+            if (!recording || password) return;
+            if (pkg == null || pkg.equals(appCtx.getPackageName())
+                    || pkg.equals("com.android.systemui")) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            long delay = Routines.clampDelay(now - lastRecordedAt);
+            int[] size = screenSize();
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                if (pkg.isEmpty() || pkg.equals(lastRecordedPackage)) return;
+                lastRecordedPackage = pkg;
+                Routines.Step step = new Routines.Step(
+                        Routines.OPEN, 0, 0, Math.max(delay, 900));
+                step.arg = pkg;
+                addRecorded(step, now);
+            } else if (type == AccessibilityEvent.TYPE_VIEW_CLICKED
+                    || type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
+                if (bounds == null || bounds.width() <= 0) return;
+                Routines.Step step = new Routines.Step(
+                        type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
+                                ? Routines.LONG_TAP : Routines.TAP,
+                        bounds.centerX() / (float) size[0],
+                        bounds.centerY() / (float) size[1], delay);
+                addRecorded(step, now);
+            } else if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+                if (Math.abs(dx) < 40 && Math.abs(dy) < 40) return;
+                Routines.Step step = new Routines.Step(Routines.SWIPE,
+                        0.5f, 0.5f, delay);
+                step.x2 = Math.max(0.05f, Math.min(0.95f,
+                        0.5f - dx / (float) size[0]));
+                step.y2 = Math.max(0.05f, Math.min(0.95f,
+                        0.5f - dy / (float) size[1]));
+                addRecorded(step, now);
+            }
+        });
+        Overlay.setPill("يسجّل روتين… سوّ حركاتك ثم اضغط إيقاف", true, Ui.AMBER);
+        status("يسجّل روتينك: افتح التطبيقات واضغط ومرّر بنفسك، "
+                + "وبعدها اضغط إيقاف في الحبة وسمّ الروتين. "
+                + "ما أسجّل أي نص تكتبه ولا كلمات مرور.", true);
+        speak("يسجل روتينك. سو حركاتك ثم اضغط إيقاف");
+    }
+
+    private static void addRecorded(Routines.Step step, long now) {
+        int count;
+        synchronized (recordedSteps) {
+            // Collapse a burst of identical taps from one real tap.
+            if (!recordedSteps.isEmpty()) {
+                Routines.Step last = recordedSteps.get(recordedSteps.size() - 1);
+                if (last.kind.equals(step.kind)
+                        && Math.abs(last.x - step.x) < 0.02f
+                        && Math.abs(last.y - step.y) < 0.02f
+                        && now - lastRecordedAt < 350) {
+                    return;
+                }
+            }
+            recordedSteps.add(step);
+            count = recordedSteps.size();
+        }
+        lastRecordedAt = now;
+        Overlay.setPill("يسجّل روتين • خطوات " + count, true, Ui.AMBER);
+        status("سجّلت " + count + " خطوة… كمّل أو اضغط إيقاف.", true);
+    }
+
+    /** Finish teaching and ask for a name inside the app. */
+    public static void finishRecording() {
+        recording = false;
+        AgentService.setRecorder(null);
+        List<Routines.Step> steps;
+        synchronized (recordedSteps) {
+            steps = new ArrayList<>(recordedSteps);
+            recordedSteps.clear();
+        }
+        if (steps.isEmpty()) {
+            error("ما سجّلت أي خطوة. جرّب «علّمها روتين جديد» وسوّ حركاتك "
+                    + "في التطبيقات ثم اضغط إيقاف.");
+            return;
+        }
+        Routines.Routine pending = new Routines.Routine();
+        pending.name = "روتين جديد";
+        pending.steps.addAll(steps);
+        Prefs.setPendingRoutineRaw(appCtx,
+                Routines.encode(java.util.Collections.singletonList(pending)));
+        done("سجّلت " + steps.size() + " خطوة. سمّ الروتين عشان أناديه بصوتك.");
+        Intent intent = new Intent(appCtx, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.putExtra("teach_name", true);
+        appCtx.startActivity(intent);
+    }
+
+    public static void runRoutineByName(String name) {
+        Routines.Routine routine = Routines.match(Prefs.routines(appCtx), name);
+        if (routine != null) runRoutine(routine, ++generation);
+    }
+
+    /** Replay a taught routine with its timings; stop button cancels. */
+    private static void runRoutine(Routines.Routine routine, int gen) {
+        AgentService service = requireService();
+        if (service == null) return;
+        stopRequested = false;
+        step("ينفّذ روتين «" + routine.name + "»…");
+        replayStep(routine, 0, gen);
+    }
+
+    private static void replayStep(Routines.Routine routine, int index, int gen) {
+        if (!alive(gen)) return;
+        if (index >= routine.steps.size()) {
+            done("خلّصت روتين «" + routine.name + "» ("
+                    + routine.steps.size() + " خطوة).");
+            return;
+        }
+        Routines.Step step = routine.steps.get(index);
+        Overlay.setPill("روتين " + routine.name + " • خطوة "
+                + (index + 1) + "/" + routine.steps.size(), true, Ui.VIOLET);
+        MAIN.postDelayed(() -> {
+            if (!alive(gen)) return;
+            AgentService service = AgentService.get();
+            int[] size = screenSize();
+            if (service != null) {
+                switch (step.kind) {
+                    case Routines.OPEN: {
+                        Intent launch = appCtx.getPackageManager()
+                                .getLaunchIntentForPackage(step.arg);
+                        if (launch != null) {
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            try { appCtx.startActivity(launch); }
+                            catch (Exception ignored) {}
+                        }
+                        break;
+                    }
+                    case Routines.TAP:
+                        service.tapAt((int) (step.x * size[0]),
+                                (int) (step.y * size[1]));
+                        break;
+                    case Routines.LONG_TAP:
+                        service.longTapAt((int) (step.x * size[0]),
+                                (int) (step.y * size[1]), 650);
+                        break;
+                    case Routines.SWIPE:
+                        service.swipePoints((int) (step.x * size[0]),
+                                (int) (step.y * size[1]),
+                                (int) (step.x2 * size[0]),
+                                (int) (step.y2 * size[1]));
+                        break;
+                    case Routines.BACK:
+                        service.back();
+                        break;
+                    case Routines.HOME:
+                        service.home();
+                        break;
+                    default:
+                        break; // WAIT: the delay itself is the step
+                }
+            }
+            replayStep(routine, index + 1, gen);
+        }, Routines.clampDelay(step.delayMs));
     }
 
     // --------------------------------------------------------- piano game

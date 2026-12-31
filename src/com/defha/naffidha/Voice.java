@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Build;
 import android.os.Looper;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -13,9 +14,13 @@ import java.util.ArrayList;
 import java.util.Locale;
 
 /**
- * Arabic speech recognition: ar-YE first, ar-SA fallback on error.
- * Partial results stream to the pill. Clear Arabic message when no
- * recognition engine exists on the phone.
+ * Arabic speech recognition, offline-first: the on-device recognizer
+ * is tried first when the phone offers it (Android 12+), ar-YE then
+ * ar-SA; only when no on-device engine/language exists does it fall
+ * back to the regular engine, which may need the network depending
+ * on the phone. That limit is labelled honestly in the UI; command
+ * understanding and execution are always offline in offline mode.
+ * Partial results stream to the pill.
  */
 public final class Voice {
     private Voice() {}
@@ -29,12 +34,37 @@ public final class Voice {
 
     private static SpeechRecognizer recognizer;
     private static boolean listening;
+    private static volatile boolean lastOnDevice;
+    private static volatile boolean onDeviceKnown;
+
+    /** True when the last session really used the on-device engine. */
+    public static boolean lastWasOnDevice() { return lastOnDevice; }
+
+    /** Whether this phone offers an on-device recognizer at all. */
+    public static boolean onDeviceAvailable(Context ctx) {
+        try {
+            return Build.VERSION.SDK_INT >= 31
+                    && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Honest Arabic label of the speech engine situation. */
+    public static String engineLabel(Context ctx) {
+        if (onDeviceAvailable(ctx)) {
+            return onDeviceKnown && lastOnDevice
+                    ? "التعرف الصوتي على الجهاز نفسه (أوفلاين) — آخر جلسة اشتغلت كذا فعلًا."
+                    : "يوجد تعرف صوتي على الجهاز؛ أجرّبه أولًا، وإن غابت حزمة العربية أرجع لمحرك الهاتف العادي وقد يحتاج نت.";
+        }
+        return "لا يوجد تعرف صوتي على الجهاز في هذا الهاتف؛ محرك الهاتف العادي قد يحتاج نت لسماعك، بينما الفهم والتنفيذ أوفلاين.";
+    }
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public static boolean isListening() { return listening; }
 
     public static void start(Context ctx, Listener listener) {
-        MAIN.post(() -> startInternal(ctx.getApplicationContext(), listener, false));
+        MAIN.post(() -> startInternal(ctx.getApplicationContext(), listener, false, true));
     }
 
     public static void stop() {
@@ -57,7 +87,8 @@ public final class Voice {
         });
     }
 
-    private static void startInternal(Context ctx, Listener listener, boolean fallback) {
+    private static void startInternal(Context ctx, Listener listener, boolean fallback,
+                                      boolean tryOnDevice) {
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
             listening = false;
             listener.onError("لا يوجد محرك تعرّف صوتي على هذا الهاتف. "
@@ -69,8 +100,13 @@ public final class Voice {
             try { recognizer.destroy(); } catch (Exception ignored) {}
             recognizer = null;
         }
+        final boolean useOnDevice = tryOnDevice && onDeviceAvailable(ctx);
         try {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(ctx);
+            recognizer = useOnDevice
+                    ? SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+                    : SpeechRecognizer.createSpeechRecognizer(ctx);
+            lastOnDevice = useOnDevice;
+            onDeviceKnown = true;
         } catch (Exception e) {
             listening = false;
             listener.onError("تعذّر بدء محرك التعرّف الصوتي على هذا الهاتف. "
@@ -96,8 +132,13 @@ public final class Voice {
                         || error == SpeechRecognizer.ERROR_NO_MATCH
                         || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
                 if (!fallback && languageProblem) {
-                    // ar-YE unavailable on this phone: retry once with ar-SA.
-                    startInternal(ctx, listener, true);
+                    // ar-YE unavailable: retry once with ar-SA.
+                    startInternal(ctx, listener, true, tryOnDevice);
+                    return;
+                }
+                if (tryOnDevice && languageProblem) {
+                    // No Arabic pack on-device: regular engine, labelled.
+                    startInternal(ctx, listener, false, false);
                     return;
                 }
                 listener.onError(arabicError(error));
@@ -111,7 +152,9 @@ public final class Voice {
                         && !matches.get(0).trim().isEmpty()) {
                     listener.onFinal(matches.get(0).trim());
                 } else if (!fallback) {
-                    startInternal(ctx, listener, true);
+                    startInternal(ctx, listener, true, tryOnDevice);
+                } else if (tryOnDevice) {
+                    startInternal(ctx, listener, false, false);
                 } else {
                     listener.onError("ما سمعت أمرًا واضحًا. قرّب الهاتف وجرّب مرة ثانية.");
                 }
@@ -143,7 +186,8 @@ public final class Voice {
             listening = true;
         } catch (Exception e) {
             listening = false;
-            if (!fallback) startInternal(ctx, listener, true);
+            if (!fallback) startInternal(ctx, listener, true, tryOnDevice);
+            else if (tryOnDevice) startInternal(ctx, listener, false, false);
             else listener.onError("تعذّر بدء الاستماع. تأكد من إذن الميكروفون وجرّب مجددًا.");
         }
     }

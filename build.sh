@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build «نفّذها» (Naffidha) without Gradle: aapt2 + javac + d8 +
 # zipalign + apksigner. Pure Java. INTERNET is only for the optional
-# visual mode (Gemini with the user's own key); local mode is offline.
+# explicit optional cloud modes (user's own key); default mode is
+# fully offline and sends nothing anywhere. No downloadable libraries.
 #
 # Signing key: naffidha-release.p12 + signing.properties in this folder
 # (keep both out of Git; reuse for future versions so updates
@@ -23,8 +24,8 @@ fi
 BT="$ANDROID_HOME/build-tools/34.0.0"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 OUT="${1:-./Naffidha.apk}"
-VERSION_CODE="${VERSION_CODE:-5}"
-VERSION_NAME="${VERSION_NAME:-1.3}"
+VERSION_CODE="${VERSION_CODE:-6}"
+VERSION_NAME="${VERSION_NAME:-1.4}"
 MIN_SDK=30
 
 echo "==> Running host JVM tests (pure classes)"
@@ -38,6 +39,10 @@ javac -encoding UTF-8 -d build/test-classes \
   src/com/defha/naffidha/ModelSelect.java \
   src/com/defha/naffidha/GeminiRequest.java \
   src/com/defha/naffidha/PianoEngine.java \
+  src/com/defha/naffidha/OfflinePolicy.java \
+  src/com/defha/naffidha/Routines.java \
+  src/com/defha/naffidha/ColorFinder.java \
+  src/com/defha/naffidha/SpokenCalc.java \
   tests/TestMain.java
 java -cp build/test-classes TestMain
 
