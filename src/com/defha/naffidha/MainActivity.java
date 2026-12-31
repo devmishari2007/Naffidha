@@ -112,6 +112,7 @@ public class MainActivity extends Activity {
         refreshProviders();
         refreshLearned();
         refreshRoutines();
+        refreshLocalModel(null);
         refreshHistory();
         if (Settings.canDrawOverlays(this) && Prefs.pillVisible(this)) {
             Overlay.showPill();
@@ -165,6 +166,7 @@ public class MainActivity extends Activity {
         root.addView(routinesCard());
         root.addView(pianoCard());
         root.addView(modeCard());
+        root.addView(localModelCard());
         root.addView(providersCard());
         root.addView(learnedCard());
         root.addView(offlineCard());
@@ -655,6 +657,220 @@ public class MainActivity extends Activity {
         return button;
     }
 
+    // ------------------------------------------------ heavy local model
+
+    private final java.util.Map<String, TextView> modelStateViews =
+            new java.util.LinkedHashMap<>();
+    private final java.util.Map<String, TextView> modelActionViews =
+            new java.util.LinkedHashMap<>();
+    private TextView modelTestResult;
+
+    private View localModelCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(sectionTitle("النموذج المحلي الثقيل — يفهم كل اللهجات أوفلاين"));
+        card.addView(Ui.spacer(this, 6));
+        TextView hint = Ui.text(this,
+                "نموذج ذكاء حقيقي يعمل على هاتفك فقط بعد تنزيله بزرّك "
+                        + "(لا ينزّل شيئًا من نفسه أبدًا). القواعد الفورية أولًا، "
+                        + "وإن ما فهمت يتدخل النموذج ويفهم لهجتك أو فصحاك "
+                        + "وينفّذ على عناصر الشاشة، بلا نت وبلا لقطة شاشة. "
+                        + "الأمر يأخذ ثواني على هاتفك، وأول أمر بعد فتح "
+                        + "التطبيق أبطأ لتحميل النموذج.",
+                13, Ui.MUTED);
+        hint.setLineSpacing(0, 1.35f);
+        card.addView(hint);
+        for (LocalModelEngine.Tier tier : LocalModelEngine.Tier.values()) {
+            card.addView(Ui.spacer(this, 14));
+            card.addView(modelTierBlock(tier));
+        }
+        card.addView(Ui.spacer(this, 16));
+        TextView testLabel = Ui.text(this, "اختبر فهمه بجملة لهجة", 14, Ui.TEXT);
+        card.addView(testLabel);
+        card.addView(Ui.spacer(this, 8));
+        final EditText testField = field("بغيت نمشي للواتساب", false);
+        testField.setText("بغيت نمشي للواتساب");
+        card.addView(testField);
+        card.addView(Ui.spacer(this, 8));
+        TextView testButton = Ui.primaryButton(this, "اختبر الفهم أوفلاين");
+        testButton.setOnClickListener(v -> runModelTest(
+                testField.getText().toString().trim()));
+        card.addView(testButton);
+        card.addView(Ui.spacer(this, 8));
+        modelTestResult = Ui.text(this, "", 13, Ui.MUTED);
+        modelTestResult.setLineSpacing(0, 1.35f);
+        card.addView(modelTestResult);
+        card.addView(Ui.spacer(this, 12));
+        final TextView legal = Ui.text(this,
+                "إشعارات قانونية: محرك الاستدلال llama.cpp (MIT، "
+                        + "© The ggml authors). النموذجان Qwen2.5-1.5B-Instruct "
+                        + "وQwen3-4B-Instruct-2507 (Apache-2.0، "
+                        + "© Alibaba Cloud / Qwen Team، ملفات GGUF مكمّمة Q4_K_M "
+                        + "من Hugging Face). النموذج يعمل على جهازك فقط؛ "
+                        + "لا تُرسل أوامرك لأي خادم في هذا الوضع.",
+                11, Ui.MUTED);
+        legal.setLineSpacing(0, 1.3f);
+        legal.setVisibility(View.GONE);
+        TextView legalToggle = Ui.softButton(this, "الإشعارات القانونية");
+        legalToggle.setOnClickListener(v -> legal.setVisibility(
+                legal.getVisibility() == View.VISIBLE
+                        ? View.GONE : View.VISIBLE));
+        card.addView(legalToggle);
+        card.addView(Ui.spacer(this, 6));
+        card.addView(legal);
+        ModelDownloadService.setListener((tierName, done, total, running, msg) ->
+                runOnUiThread(() -> refreshLocalModel(msg)));
+        return card;
+    }
+
+    private View modelTierBlock(final LocalModelEngine.Tier tier) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        TextView title = Ui.text(this,
+                "«" + tier.label + "» — " + tier.modelName, 15, Ui.TEXT);
+        block.addView(title);
+        block.addView(Ui.spacer(this, 4));
+        TextView size = Ui.text(this,
+                "الحجم الدقيق قبل التنزيل: " + tier.sizeLabel()
+                        + "\nالمكان: " + LocalModelEngine.modelDir(this).getAbsolutePath(),
+                12, Ui.MUTED);
+        size.setLineSpacing(0, 1.3f);
+        block.addView(size);
+        block.addView(Ui.spacer(this, 6));
+        TextView state = Ui.text(this, "", 13, Ui.MUTED);
+        state.setLineSpacing(0, 1.3f);
+        block.addView(state);
+        modelStateViews.put(tier.name(), state);
+        block.addView(Ui.spacer(this, 8));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        TextView action = Ui.primaryButton(this, "نزّل بزرّي");
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMarginEnd(Ui.dp(this, 8));
+        action.setLayoutParams(lp);
+        action.setOnClickListener(v -> onModelAction(tier));
+        row.addView(action);
+        modelActionViews.put(tier.name(), action);
+        TextView delete = Ui.softButton(this, "حذف");
+        delete.setOnClickListener(v -> {
+            ModelDownloadService.cancel();
+            LocalModelEngine.get().free();
+            java.io.File f = LocalModelEngine.modelFile(this, tier);
+            java.io.File part = LocalModelEngine.partFile(this, tier);
+            boolean gone = (!f.exists() || f.delete())
+                    && (!part.exists() || part.delete());
+            Toast.makeText(this, gone
+                    ? "حذفت نموذج «" + tier.label + "» وجزءه المنزّل."
+                    : "ما قدرت أحذف الملف، جرّب من مدير الملفات.",
+                    Toast.LENGTH_LONG).show();
+            refreshLocalModel(null);
+        });
+        row.addView(delete);
+        block.addView(row);
+        return block;
+    }
+
+    private void onModelAction(LocalModelEngine.Tier tier) {
+        if (ModelDownloadService.isRunning()
+                && tier.name().equals(ModelDownloadService.runningTier())) {
+            ModelDownloadService.cancel();
+            return;
+        }
+        if (LocalModelEngine.isReady(this, tier)) {
+            Toast.makeText(this, "نموذج «" + tier.label
+                    + "» جاهز أوفلاين أصلًا ✓", Toast.LENGTH_LONG).show();
+            return;
+        }
+        requestNotificationPermission();
+        new AlertDialog.Builder(this)
+                .setTitle("تنزيل نموذج «" + tier.label + "»؟")
+                .setMessage("بينزّل " + tier.sizeLabel()
+                        + " من Hugging Face إلى هاتفك، بزرّك أنت فقط. "
+                        + "بعدها يشتغل أوفلاين كاملًا بلا نت. "
+                        + "تقدر توقفه وتستكمله، والجزء المنزّل يبقى ظاهرًا.")
+                .setPositiveButton("نزّل الآن", (d, w) -> {
+                    ModelDownloadService.start(this, tier);
+                    refreshLocalModel("بدأ تنزيل «" + tier.label + "»…");
+                })
+                .setNegativeButton("إلغاء", null)
+                .show();
+    }
+
+    private void refreshLocalModel(String message) {
+        for (LocalModelEngine.Tier tier : LocalModelEngine.Tier.values()) {
+            TextView state = modelStateViews.get(tier.name());
+            TextView action = modelActionViews.get(tier.name());
+            if (state == null || action == null) continue;
+            java.io.File dest = LocalModelEngine.modelFile(this, tier);
+            java.io.File part = LocalModelEngine.partFile(this, tier);
+            boolean running = ModelDownloadService.isRunning()
+                    && tier.name().equals(ModelDownloadService.runningTier());
+            LocalIntent.DownloadState ds = LocalIntent.downloadState(
+                    dest.isFile() ? dest.length() : 0,
+                    part.isFile() ? part.length() : 0,
+                    tier.sizeBytes, true);
+            if (running) {
+                long have = part.isFile() ? part.length() : 0;
+                state.setText(message != null ? message
+                        : "ينزّل… " + LocalIntent.percent(have, tier.sizeBytes) + "٪");
+                state.setTextColor(Ui.AMBER);
+                action.setText("إيقاف التنزيل");
+            } else if (ds == LocalIntent.DownloadState.READY) {
+                state.setText("جاهز أوفلاين ✓ اكتمل وتحققت بصمته عند التنزيل.");
+                state.setTextColor(Ui.GREEN);
+                action.setText("جاهز ✓");
+            } else if (ds == LocalIntent.DownloadState.PARTIAL) {
+                long have = part.length();
+                state.setText("منزّل جزئيًا " + LocalIntent.percent(have, tier.sizeBytes)
+                        + "٪ — الاستكمال من نفس البايتات.");
+                state.setTextColor(Ui.AMBER);
+                action.setText("استكمل التنزيل");
+            } else if (ds == LocalIntent.DownloadState.CORRUPT) {
+                state.setText("الملف غير مكتمل أو لا يطابق الحجم. احذفه ونزّله من جديد.");
+                state.setTextColor(Ui.RED);
+                action.setText("نزّل بزرّي");
+            } else {
+                state.setText("غير منزّل. ما بينزّل إلا بزرّك.");
+                state.setTextColor(Ui.MUTED);
+                action.setText("نزّل بزرّي");
+            }
+        }
+    }
+
+    private void runModelTest(String sentence) {
+        if (sentence.isEmpty()) {
+            modelTestResult.setText("اكتب جملة لهجة أولًا.");
+            return;
+        }
+        if (LocalModelEngine.readyTier(this) == null) {
+            modelTestResult.setText("النموذج غير منزّل بعد. نزّل «سريع» "
+                    + "أو «أذكى» بزرّك أولًا، وبعدها الاختبار أوفلاين كامل.");
+            modelTestResult.setTextColor(Ui.AMBER);
+            return;
+        }
+        modelTestResult.setText("النموذج يفهم أوفلاين…");
+        modelTestResult.setTextColor(Ui.MUTED);
+        new Thread(() -> {
+            long start = System.currentTimeMillis();
+            LocalModelEngine engine = LocalModelEngine.get();
+            boolean loaded = engine.ensureLoaded(this);
+            String json = loaded ? engine.intentJson(sentence) : "";
+            long sec10 = (System.currentTimeMillis() - start) / 100;
+            LocalIntent.Intent intent = LocalIntent.parse(json);
+            String text = loaded
+                    ? "فهمها: " + intent.describeAr()
+                            + "\nالنية: " + json
+                            + "\nالزمن على هاتفك: " + (sec10 / 10.0) + " ثانية"
+                    : "ما قدرت أحمّل النموذج على هاتفك.";
+            runOnUiThread(() -> {
+                modelTestResult.setText(text);
+                modelTestResult.setTextColor(loaded ? Ui.GREEN : Ui.RED);
+            });
+        }, "naffidha-model-test").start();
+    }
+
     private View providersCard() {
         LinearLayout card = Ui.card(this);
         card.addView(sectionTitle("مخطط الذكاء بمفاتيحك"));
@@ -947,12 +1163,12 @@ public class MainActivity extends Activity {
 
     private View offlineCard() {
         LinearLayout card = Ui.card(this);
-        card.addView(sectionTitle("قوة أوفلاين — بلا تنزيل"));
+        card.addView(sectionTitle("قوة أوفلاين"));
         card.addView(Ui.spacer(this, 8));
         TextView body = Ui.text(this,
                 "كل شيء داخل التطبيق نفسه: فهم لهجة وفصحى، روتينات تعلّمها "
                         + "بنفسك، رؤية بكسلات (بيانو وألوان)، كشاف وموسيقى "
-                        + "وحساب ووقت وإعدادات. ما في مكتبات ولا نماذج تُنزَّل، "
+                        + "وحساب ووقت وإعدادات، ونموذج ثقيل اختياري ينزّل بزرّك فقط. "
                         + "والسحابي مطفأ افتراضيًا خلف اختيارك الصريح.\n"
                         + Voice.engineLabel(this),
                 13, Ui.MUTED);
@@ -1217,8 +1433,8 @@ public class MainActivity extends Activity {
                     + "المختار بمفتاحك المجاني ويخطط الخطوات، مع تأكيد الخطر.");
         } else {
             modeDesc.setText("الافتراضي: أوفلاين كامل. يفهم اللهجة والفصحى "
-                    + "وينفّذ على هاتفك فقط — بلا مفتاح، بلا تنزيل مكتبات أو "
-                    + "نماذج، ولا طلب شبكة واحد من التطبيق. الأمر اللي ما يعرفه "
+                    + "وينفّذ على هاتفك فقط — بلا مفتاح، والنموذج الثقيل إن نزّلته "
+                    + "بزرّك يفهم لهجتك أوفلاين، ولا طلب شبكة واحد من التطبيق. الأمر اللي ما يعرفه "
                     + "يعلّمك «علّمها» بدل ما يرسله لأي مكان.\n"
                     + Voice.engineLabel(this));
         }

@@ -161,6 +161,7 @@ public final class Executor {
         stopRequested = true;
         generation++;
         Voice.cancel();
+        LocalModelEngine.get().cancel();
         boolean wasPiano = PianoCaptureService.isRunning();
         if (wasPiano) {
             PianoCaptureService.stopSession(appCtx);
@@ -240,6 +241,13 @@ public final class Executor {
     }
 
     private static void runUnknown(String command, int gen, Runnable next) {
+        // Chain: instant rules already failed -> heavy local model
+        // (fully offline, if the user downloaded it) -> cloud only in
+        // an explicit cloud mode -> teach card.
+        if (LocalModelEngine.readyTier(appCtx) != null) {
+            runLocalModel(command, gen, next);
+            return;
+        }
         String mode = Prefs.mode(appCtx);
         boolean hasKey = Prefs.MODE_VISUAL.equals(mode)
                 ? Prefs.hasKey(appCtx)
@@ -257,7 +265,8 @@ public final class Executor {
         String msg = "ما فهمت «" + command + "» أوفلاين، وما أرسلته لأي مكان. "
                 + "علّمني إياه مرة وحدة: قل «علّمها روتين جديد» وسوّ الحركات "
                 + "بنفسك ثم اضغط إيقاف وسمّه، وبعدها أنفّذه بصوتك دائمًا. "
-                + "أو جرّب: «شغّل الكشاف»، «كم الساعة»، «احسب خمسة زائد ثلاثة»، "
+                + "أو نزّل «النموذج المحلي الثقيل» من بطاقته في التطبيق ليفهم لهجتك أوفلاين، " +
+                "أو جرّب: «شغّل الكشاف»، «كم الساعة»، «احسب خمسة زائد ثلاثة»، "
                 + "«اضغط على اللون الأحمر».";
         error(msg);
         if (Overlay.canDraw()) {
@@ -307,7 +316,7 @@ public final class Executor {
                     MAIN.postDelayed(() -> {
                         if (alive(gen)) typeAndSend(p.arg2, gen, next);
                     }, 3200);
-                });
+                }, () -> later(next, 300));
                 break;
             }
             case PLAY_SEARCH: {
@@ -389,7 +398,7 @@ public final class Executor {
                 confirmSend(p.arg, () -> {
                     if (alive(gen)) typeAndSend(p.arg, gen, next);
                     else later(next, 0);
-                });
+                }, () -> later(next, 300));
                 break;
             }
             case TAP: {
@@ -1162,13 +1171,24 @@ public final class Executor {
     }
 
     private static void confirmSend(String text, Runnable action) {
+        confirmSend(text, action, null);
+    }
+
+    private static void confirmSend(String text, Runnable action,
+                                    Runnable onCancel) {
         if (!Prefs.confirmDangerous(appCtx)) {
             action.run();
             return;
         }
         confirmAsync("أرسل هذا؟", "«" + text + "»", confirmed -> {
             if (confirmed) action.run();
-            else done("ألغيت، ما أرسلت شيئًا.");
+            else {
+                done("ألغيت، ما أرسلت شيئًا.");
+                // v1.5 fix: cancel must release the caller's next/latch;
+                // before, a cancelled send stalled compound/local-model
+                // sequences until their timeout.
+                if (onCancel != null) onCancel.run();
+            }
         });
     }
 
@@ -1591,6 +1611,194 @@ public final class Executor {
         }
     }
 
+
+    // ------------------------------------------- heavy local model (offline)
+
+    private static volatile boolean localModelRunning;
+
+    public static boolean isLocalModelRunning() { return localModelRunning; }
+
+    /**
+     * Rules failed; the downloaded heavy model understands the dialect
+     * fully offline. Intent first (host-tested schema); if it says
+     * unknown, an element plan loop (max 8 actions) on visible labels
+     * only — no screenshot, no typed field text, no passwords.
+     */
+    private static void runLocalModel(final String command, final int gen,
+                                      final Runnable next) {
+        if (localModelRunning) {
+            error("النموذج المحلي شغال على أمر الآن. أوقفه من الحبة أولًا.");
+            later(next, 300);
+            return;
+        }
+        localModelRunning = true;
+        step("النموذج المحلي يفهم لهجتك أوفلاين…");
+        new Thread(() -> {
+            try {
+                localModelLoop(command, gen, next);
+            } finally {
+                localModelRunning = false;
+            }
+        }, "naffidha-local-model").start();
+    }
+
+    private static void localModelLoop(String command, int gen, Runnable next) {
+        LocalModelEngine engine = LocalModelEngine.get();
+        if (!engine.isLoaded()) {
+            step("يحمّل النموذج الثقيل أول مرة، لحظات…");
+        }
+        if (!engine.ensureLoaded(appCtx)) {
+            error("ما قدرت أحمّل النموذج المحلي. تأكد أنه اكتمل تنزيله "
+                    + "من بطاقة «النموذج المحلي الثقيل».");
+            later(next, 300);
+            return;
+        }
+        if (!alive(gen)) return;
+        step("النموذج المحلي يفهم: «" + command + "»");
+        String json = engine.intentJson(command);
+        if (!alive(gen)) return;
+        LocalIntent.Intent intent = LocalIntent.parse(json);
+        java.util.List<LocalIntent.Intent> steps = LocalIntent.flatten(intent);
+        if (!steps.isEmpty()) {
+            step("فهمها أوفلاين: " + intent.describeAr());
+            for (LocalIntent.Intent stepIntent : steps) {
+                if (!alive(gen)) return;
+                AgentService service = AgentService.get();
+                if (service != null && service.hasPasswordField()
+                        && !"read_screen".equals(stepIntent.action)) {
+                    Overlay.showTextCard("توقفت لحمايتك",
+                            "ظهر حقل كلمة مرور أو رمز تحقق. أدخله بنفسك، "
+                                    + "ثم قل الأمر من جديد. أنا لا أكتب أسرارًا أبدًا.");
+                    error("ظهر حقل كلمة مرور/رمز تحقق. أدخله بنفسك ثم قل الأمر من جديد.");
+                    later(next, 300);
+                    return;
+                }
+                if ("install_tap".equals(stepIntent.action)
+                        && Prefs.confirmDangerous(appCtx)) {
+                    boolean confirmed = confirmBlocking("خطوة حساسة — أنفّذ؟",
+                            "الضغط على «تثبيت» في المتجر.");
+                    if (!confirmed) {
+                        done("ألغيت التثبيت، ما نفّذت شيئًا.");
+                        later(next, 300);
+                        return;
+                    }
+                }
+                CountDownLatch latch = new CountDownLatch(1);
+                CommandParser.Parsed parsed = LocalIntent.toParsed(stepIntent);
+                MAIN.post(() -> runLocal(parsed, gen, latch::countDown, command));
+                try {
+                    latch.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                sleep(600);
+            }
+            later(next, 400);
+            return;
+        }
+        // Intent unknown: element plan loop, max 8 actions total.
+        localPlanLoop(command, gen, next);
+    }
+
+    private static void localPlanLoop(String command, int gen, Runnable next) {
+        LocalModelEngine engine = LocalModelEngine.get();
+        int totalActions = 0;
+        String history = "";
+        while (alive(gen) && totalActions < 8) {
+            AgentService service = AgentService.get();
+            java.util.List<AgentService.Node> nodes = service != null
+                    ? service.snapshot(40) : new ArrayList<>();
+            StringBuilder prompt = new StringBuilder();
+            prompt.append("مهمة المستخدم: ").append(command).append('\n');
+            if (!history.isEmpty()) {
+                prompt.append("خطوات نُفذت: ").append(history).append('\n');
+            }
+            prompt.append("عناصر الشاشة الظاهرة الآن:\n");
+            for (AgentService.Node n : nodes) {
+                if (n.password) continue;
+                String label = n.editable ? n.desc : n.label();
+                if (label.length() > 40) label = label.substring(0, 40);
+                prompt.append('[').append(n.index).append("] ");
+                prompt.append(label.isEmpty() ? "(بلا نص)" : "\"" + label + "\"");
+                if (n.clickable) prompt.append(" قابل-للنقر");
+                if (n.editable) prompt.append(" حقل-كتابة");
+                prompt.append('\n');
+            }
+            prompt.append("تطبيقات مثبتة: ");
+            java.util.List<String> apps = installedAppLabels(25);
+            for (int i = 0; i < apps.size(); i++) {
+                if (i > 0) prompt.append("، ");
+                prompt.append(apps.get(i));
+            }
+            prompt.append("\nخطط الخطوة التالية ورد JSON فقط.");
+            step("النموذج المحلي يخطط على عناصر الشاشة أوفلاين…");
+            String out = engine.generate(LocalPrompt.PLAN_SYSTEM,
+                    prompt.toString(), LocalPrompt.PLAN_GRAMMAR, 320);
+            if (!alive(gen)) return;
+            java.util.List<AgentJson.Action> actions = AgentJson.parseSteps(out);
+            if (actions.isEmpty()) break;
+            boolean finished = false;
+            for (AgentJson.Action action : actions) {
+                if (!alive(gen) || totalActions >= 8) break;
+                totalActions++;
+                if (service != null && service.hasPasswordField()
+                        && !"done".equals(action.action)
+                        && !"ask".equals(action.action)) {
+                    Overlay.showTextCard("توقفت لحمايتك",
+                            "ظهر حقل كلمة مرور أو رمز تحقق. أدخله بنفسك، "
+                                    + "ثم قل الأمر من جديد.");
+                    error("ظهر حقل كلمة مرور/رمز تحقق. أدخله بنفسك ثم قل الأمر من جديد.");
+                    later(next, 300);
+                    return;
+                }
+                String reason = action.reasonAr.isEmpty()
+                        ? defaultReason(action) : action.reasonAr;
+                step("ينفّذ أوفلاين: " + reason);
+                boolean dangerous = action.dangerous
+                        || AgentJson.looksDangerous(reason)
+                        || ("tap".equals(action.action)
+                            && AgentJson.looksDangerous(action.text));
+                if (dangerous && Prefs.confirmDangerous(appCtx)
+                        && !"done".equals(action.action)
+                        && !"ask".equals(action.action)) {
+                    boolean confirmed = confirmBlocking("خطوة حساسة — أنفّذ؟",
+                            reason + "\n\nهذه الخطوة قد ترسل أو تدفع أو تحذف أو تثبّت.");
+                    if (!confirmed) {
+                        done("ألغيت الخطوة الحساسة، ما نفّذت شيئًا منها.");
+                        later(next, 300);
+                        return;
+                    }
+                }
+                if (!alive(gen)) return;
+                boolean ok = executePlannedStep(action, service, nodes);
+                history += action.action + "(" + action.text + ")"
+                        + (ok ? "✓ " : "✗ ");
+                if ("done".equals(action.action)) {
+                    done(reason.isEmpty() ? "تم، خلصت المهمة أوفلاين." : reason);
+                    later(next, 400);
+                    return;
+                }
+                if ("ask".equals(action.action)) {
+                    String question = action.text.isEmpty() ? reason : action.text;
+                    Overlay.showTextCard("أحتاج منك معلومة", question);
+                    error(question);
+                    later(next, 300);
+                    return;
+                }
+                sleep(900);
+                // Screen changed: re-plan with fresh elements.
+                finished = true;
+                break;
+            }
+            if (!finished) break;
+        }
+        if (!alive(gen)) return;
+        String msg = "النموذج المحلي ما وصل لخطوة واضحة لـ«" + command
+                + "». جرّب صياغة أبسط، أو علّمني إياه: «علّمها روتين جديد».";
+        error(msg);
+        if (Overlay.canDraw()) Overlay.showTextCard("النموذج المحلي", msg);
+        later(next, 300);
+    }
 
     // --------------------------------------------------------- text planner
 

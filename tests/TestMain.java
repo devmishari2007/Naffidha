@@ -12,6 +12,7 @@ import com.defha.naffidha.OfflinePolicy;
 import com.defha.naffidha.Routines;
 import com.defha.naffidha.ColorFinder;
 import com.defha.naffidha.SpokenCalc;
+import com.defha.naffidha.LocalIntent;
 
 /** Host JVM tests for the pure classes. Run: see README. */
 public class TestMain {
@@ -783,6 +784,72 @@ public class TestMain {
             eq("v14 colour key", "blue", ColorFinder.colorKey("اللون الأزرق"));
             check("v14 colour match red", ColorFinder.matches(0xFFE03030, "red")
                     && !ColorFinder.matches(0xFF3030E0, "red"));
+        }
+
+        // ---------- v1.5 heavy local model intent ----------
+        {
+            LocalIntent.Intent i1 = LocalIntent.parse(
+                    "{\"action\":\"open_app\",\"target\":\"Gemini\",\"text\":\"\","
+                    + "\"hour\":-1,\"minute\":-1,\"seconds\":-1,\"direction\":\"\",\"steps\":[]}");
+            check("v15 intent open", "open_app".equals(i1.action)
+                    && "Gemini".equals(i1.target));
+            check("v15 intent toParsed", LocalIntent.toParsed(i1).type
+                    == Type.OPEN_APP
+                    && "Gemini".equals(LocalIntent.toParsed(i1).arg));
+            LocalIntent.Intent i2 = LocalIntent.parse(
+                    "{\"action\":\"unknown\",\"target\":\"\",\"text\":\"\",\"hour\":-1,"
+                    + "\"minute\":-1,\"seconds\":-1,\"direction\":\"\",\"steps\":["
+                    + "{\"action\":\"open_app\",\"target\":\"Google Play\",\"text\":\"\","
+                    + "\"hour\":-1,\"minute\":-1,\"seconds\":-1,\"direction\":\"\"},"
+                    + "{\"action\":\"store_search\",\"target\":\"\",\"text\":\"Planivo\","
+                    + "\"hour\":-1,\"minute\":-1,\"seconds\":-1,\"direction\":\"\"},"
+                    + "{\"action\":\"install_tap\",\"target\":\"\",\"text\":\"\","
+                    + "\"hour\":-1,\"minute\":-1,\"seconds\":-1,\"direction\":\"\"}]}");
+            check("v15 intent compound steps", i2.steps.size() == 3
+                    && LocalIntent.flatten(i2).size() == 3);
+            check("v15 compound mapping",
+                    LocalIntent.toParsed(i2.steps.get(1)).type == Type.PLAY_SEARCH
+                    && LocalIntent.toParsed(i2.steps.get(2)).type == Type.INSTALL);
+            LocalIntent.Intent i3 = LocalIntent.parse(
+                    "{\"action\":\"alarm\",\"target\":\"\",\"text\":\"\",\"hour\":19,"
+                    + "\"minute\":30,\"seconds\":-1,\"direction\":\"\",\"steps\":[]}");
+            check("v15 intent alarm", LocalIntent.toParsed(i3).type == Type.ALARM
+                    && LocalIntent.toParsed(i3).hour == 19
+                    && LocalIntent.toParsed(i3).minute == 30);
+            LocalIntent.Intent i4 = LocalIntent.parse(
+                    "{\"action\":\"volume\",\"target\":\"\",\"text\":\"\",\"hour\":-1,"
+                    + "\"minute\":-1,\"seconds\":-1,\"direction\":\"louder\",\"steps\":[]}");
+            check("v15 intent volume", LocalIntent.toParsed(i4).type
+                    == Type.VOLUME_UP);
+            check("v15 intent garbage unknown",
+                    LocalIntent.parse("لا شيء").isUnknown()
+                    && LocalIntent.parse(null).isUnknown()
+                    && LocalIntent.parse("{\"action\":\"hack\"}").isUnknown());
+            check("v15 intent describe", i1.describeAr().contains("Gemini")
+                    && i2.describeAr().contains("Planivo"));
+            // Decision chain: rules -> local model -> cloud -> teach.
+            check("v15 chain rules", LocalIntent.decideChain(true, true, true, true)
+                    == LocalIntent.Chain.RULES);
+            check("v15 chain local before cloud",
+                    LocalIntent.decideChain(false, true, true, true)
+                            == LocalIntent.Chain.LOCAL_MODEL);
+            check("v15 chain cloud", LocalIntent.decideChain(false, false, true, true)
+                    == LocalIntent.Chain.CLOUD);
+            check("v15 chain teach offline",
+                    LocalIntent.decideChain(false, false, false, true)
+                            == LocalIntent.Chain.TEACH);
+            // Download state from file facts.
+            check("v15 dl not downloaded", LocalIntent.downloadState(0, 0, 100, false)
+                    == LocalIntent.DownloadState.NOT_DOWNLOADED);
+            check("v15 dl partial", LocalIntent.downloadState(0, 40, 100, false)
+                    == LocalIntent.DownloadState.PARTIAL);
+            check("v15 dl ready", LocalIntent.downloadState(100, 0, 100, true)
+                    == LocalIntent.DownloadState.READY);
+            check("v15 dl corrupt size", LocalIntent.downloadState(90, 0, 100, true)
+                    == LocalIntent.DownloadState.CORRUPT);
+            check("v15 dl percent", LocalIntent.percent(1, 4) == 25
+                    && LocalIntent.percent(200, 100) == 100
+                    && LocalIntent.percent(5, 0) == 0);
         }
 
         System.out.println("Tests: " + passed + " passed, " + failed + " failed, "

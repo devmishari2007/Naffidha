@@ -16,5 +16,6 @@ javac -encoding UTF-8 -d build/test-classes \
   src/com/defha/naffidha/Routines.java \
   src/com/defha/naffidha/ColorFinder.java \
   src/com/defha/naffidha/SpokenCalc.java \
+  src/com/defha/naffidha/LocalIntent.java \
   tests/TestMain.java
 java -cp build/test-classes TestMain

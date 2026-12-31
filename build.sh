@@ -2,10 +2,12 @@
 # Build «نفّذها» (Naffidha) without Gradle: aapt2 + javac + d8 +
 # zipalign + apksigner. Pure Java. INTERNET is only for the optional
 # explicit optional cloud modes (user's own key); default mode is
-# fully offline and sends nothing anywhere. No downloadable libraries.
+# fully offline and sends nothing anywhere. Heavy local model
+# (llama.cpp MIT) ships as lib/arm64-v8a/libnaffidha_local.so built by
+# build-native.sh; the model itself downloads only by the user button.
 #
 # Signing key: naffidha-release.p12 + signing.properties in this folder
-# (keep both out of Git; reuse for future versions so updates
+# (kept OUT of the source zip; reuse for future versions so updates
 # install over the previous version keeping settings/history/key).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -24,8 +26,8 @@ fi
 BT="$ANDROID_HOME/build-tools/34.0.0"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 OUT="${1:-./Naffidha.apk}"
-VERSION_CODE="${VERSION_CODE:-6}"
-VERSION_NAME="${VERSION_NAME:-1.4}"
+VERSION_CODE="${VERSION_CODE:-7}"
+VERSION_NAME="${VERSION_NAME:-1.5}"
 MIN_SDK=30
 
 echo "==> Running host JVM tests (pure classes)"
@@ -43,6 +45,7 @@ javac -encoding UTF-8 -d build/test-classes \
   src/com/defha/naffidha/Routines.java \
   src/com/defha/naffidha/ColorFinder.java \
   src/com/defha/naffidha/SpokenCalc.java \
+  src/com/defha/naffidha/LocalIntent.java \
   tests/TestMain.java
 java -cp build/test-classes TestMain
 
@@ -77,16 +80,25 @@ echo "==> Dexing"
 ls -l build/dex
 
 echo "==> Packaging dex"
+SO=native/prebuilt/arm64-v8a/libnaffidha_local.so
+if [ ! -f "$SO" ]; then
+  echo "Missing $SO — run ./build-native.sh first" >&2
+  exit 1
+fi
 python3 - <<'PY'
 import zipfile, shutil, glob, os
 shutil.copy('build/unsigned.apk', 'build/with-dex.apk')
 with zipfile.ZipFile('build/with-dex.apk', 'a', zipfile.ZIP_DEFLATED) as z:
     for dex in sorted(glob.glob('build/dex/classes*.dex')):
         z.write(dex, os.path.basename(dex))
+# Native lib stored uncompressed so it can load straight from the APK.
+with zipfile.ZipFile('build/with-dex.apk', 'a', zipfile.ZIP_STORED) as z:
+    z.write('native/prebuilt/arm64-v8a/libnaffidha_local.so',
+            'lib/arm64-v8a/libnaffidha_local.so')
 PY
 
 echo "==> Aligning"
-"$BT/zipalign" -f 4 build/with-dex.apk build/aligned.apk
+"$BT/zipalign" -f -p 4 build/with-dex.apk build/aligned.apk
 
 if [ ! -f signing.properties ]; then
   echo "==> Generating signing password (signing.properties, keep private)"

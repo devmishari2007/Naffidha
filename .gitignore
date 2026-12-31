@@ -9,3 +9,8 @@ local.properties
 .DS_Store
 *.onnx
 models/
+*.gguf
+*.so
+native/llama.cpp/
+native/build-arm64/
+native/prebuilt/

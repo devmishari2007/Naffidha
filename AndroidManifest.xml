@@ -24,6 +24,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- «شغّل الكشاف» torch control, fully offline. -->
     <uses-permission android:name="android.permission.FLASHLIGHT" />
+    <!-- Heavy local model download, started only by the user's button. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- «فعّل عدم الإزعاج» after the user grants policy access once. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
@@ -71,6 +73,12 @@
             android:name=".PianoCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- Manual-only heavy local model download with progress. -->
+        <service
+            android:name=".ModelDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name=".AgentService"

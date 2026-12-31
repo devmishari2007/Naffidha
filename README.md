@@ -1,162 +1,125 @@
-# نفّذها — Naffidha
+# نفّذها (Naffidha) v1.5
 
-**تحكّم صوتي عربي بهاتفك: قل الأمر بالعربية فينفّذه على الجهاز**
-**Arabic voice control for your phone: say the command, it runs on-device**
+تطبيق أندرويد عربي للتحكم الصوتي بالهاتف: قل الأمر بالعربية فينفّذه على
+هاتفك. هوية واسم وأيقونة وكود خاصون بنا بالكامل (Pure Java، بلا Gradle).
 
-أوفلاين كامل افتراضيًا للجميع: لا مكتبات ولا نماذج قابلة للتحميل،
-ولا طلب شبكة واحد من التطبيق في الوضع الافتراضي، ويفهم الكلام الطبيعي
-باللهجة والفصحى. السحابي خيار صريح مطفأ افتراضيًا وبمفتاحك أنت فقط.
+- الحزمة: `com.defha.naffidha` — minSdk 30، targetSdk 34.
+- الوضع المحلي: يعمل فورًا بلا أي مفتاح وبلا إنترنت ويفهم الكلام
+  الطبيعي باللهجة والفصحى (تجريد حشو، مصادر، أفعال تنقّل موسعة، قاموس
+  أسماء بديلة عربي/إنجليزي/نطق خاطئ، «هل تقصد؟» مع تعلّم محلي، أوامر
+  مركّبة متسلسلة، صوت/واي فاي/بلوتوث/اتصال برقم/يوتيوب). تطبيق غير
+  مثبت يعرض بحث المتجر بدل الفشل.
+- وضع «سحابي عند الحاجة» (اختياري صريح، مطفأ افتراضيًا): المحلي أولًا، وإن لم يفهم يخطط مزود
+  نصي بمفتاح المستخدم (Groq/OpenRouter/Gemini، مفاتيح مشفّرة، فحص
+  توليد حقيقي) من أمره وأسماء العناصر الظاهرة فقط بلا لقطة.
+- اختيار النموذج تلقائيًا (v1.1.1): الافتراضي الثابت يموت (جوجل أوقف
+  gemini-2.5-flash للمستخدمين الجدد فجاء 404، ثم رفض Flash-Lite من
+  جيل Gemini 3 صيغة thinkingBudget=0 فجاء 400). اكتب «تلقائي» في حقل
+  النموذج أو اترك نموذجًا أُوقف، فيجلب التطبيق قائمة نماذج المزود
+  الحية بمفتاحك، يرتّب المرشحين (OpenRouter: المجاني فقط، لا مدفوع
+  أبدًا)، يجرّب التوليد فعليًا حتى ٣ محاولات، ويحفظ النموذج الذي نجح.
+  صيغة الطلب حسب جيل النموذج (Gemini 3+: thinkingLevel، الأقدم:
+  thinkingBudget) مع سلّم رجوع عند 400 وحفظ الصيغة الناجحة لكل نموذج.
+- أوفلاين كامل افتراضيًا (v1.4): لا طلب شبكة واحد من التطبيق في
+  الوضع الافتراضي؛ الأمر غير المفهوم يعرض «علّمها» وأمثلة بدل
+  إرساله. السحابي خيار صريح مطفأ افتراضيًا.
+- النموذج المحلي الثقيل (v1.5): محرك llama.cpp (MIT) داخل التطبيق
+  كـ lib/arm64-v8a، ونموذج Qwen (Apache-2.0) ينزّل يدويًا فقط بزر
+  المستخدم بعد عرض الحجم الدقيق: «سريع» Qwen2.5-1.5B Q4_K_M
+  (1,117,320,736 بايت) أو «أذكى» Qwen3-4B Q4_K_M
+  (2,497,281,120 بايت)، مع تقدم واستئناف من .part ظاهر وتحقق
+  SHA-256 وحذف. لا تنزيل تلقائي أبدًا. بعد التنزيل: قواعد فورية
+  أولًا، ثم النموذج يحوّل الكلام بأي لهجة إلى نية JSON مقيدة بـ
+  GBNF grammar، وإن لم تكفِ النية خطط على عناصر الشاشة الظاهرة
+  (بلا لقطة، بلا نصوص حقول/كلمات مرور) حتى 8 خطوات، بنفس تأكيد
+  الخطر والتوقف عند كلمة مرور/رمز والإيقاف الفوري. برومبت النظام
+  يُخزَّن KV مرة واحدة. اختبار مضيف 31 جملة: سريع 29/31 فعلًا
+  و28/31 كاملًا، أذكى 30/31 و29/31، JSON صالح 31/31 للاثنين.
+  بناء المكتبة: ./build-native.sh (يجلب llama.cpp المثبت).
+  التعرف الصوتي يجرّب محرك الجهاز نفسه أولًا عند توفره (أندرويد ١٢+)،
+  وإن غابت حزمة العربية رجع لمحرك الهاتف العادي مع تسمية صادقة أنه
+  قد يحتاج نت، بينما الفهم والتنفيذ أوفلاين.
+- «علّمها» روتينات (v1.4): سجّل حركاتك مرة (فتح تطبيقات، نقرات
+  بإحداثيات نسبية، تمرير، توقيتات) وسمّها بعبارة، ثم نادِها بصوتك
+  فتُعاد أوفلاين بمطابقة ضبابية وإيقاف فوري. لا تُسجَّل نصوص مكتوبة
+  ولا كلمات مرور أبدًا. قائمة روتينات: تشغيل/حذف/إعادة تسمية/خطوات.
+- نوايا أوفلاين قوية (v1.4): كشاف فعلي، موسيقى تشغيل/إيقاف/التالي/
+  السابق، لقطة شاشة، قفل، تقسيم شاشة، عدم إزعاج (تبديل بعد صلاحية
+  مرة وحدة)، وضع طيران/نقطة اتصال عبر صفحات النظام بتسمية صادقة،
+  صفحات إعدادات محددة، كم الساعة/التاريخ، حساب منطوق بالأعداد
+  العربية مع نطق الجواب، «وين زر كذا» مع علامة مكان، وضعا نوم/شغل
+  قابلان للتعديل.
+- رؤية بكسلات عامة (v1.4): «اضغط على اللون الأحمر/الأخضر/الأزرق/
+  الأصفر» يجد أكبر تجمع لوني بلقطة إمكانية وصول تُحلَّل في الذاكرة
+  وينقر مركزه، و«اضغط في النص/أعلى يمين/أسفل يسار» إحداثيات
+  منطوقة. بلا حفظ إطارات ولا إرسال.
+- لاعب البيانو (v1.3): «العب لعبة البيانو» / «فوت لي على لعبة البيانو
+  والعب» باللهجة والفصحى يفتح Magic Tiles ويلعبها بنفسه. اللعب لا
+  يحتاج نموذج ذكاء؛ محرك رؤية بكسلات محلي سريع (مسارات، خط إصابة،
+  بلاطات داكنة/زرقاء مشبعة ضد خلفية متغيرة، منع تكرار، نقر مزدوج
+  متزامن، ضغط مطوّل للطويلة) + نقر إمكانية وصول. التقاط الشاشة
+  بموافقة أندرويد كل جلسة (MediaProjection + خدمة أمامية وإشعار
+  بإيقاف)، إطارات مخفّضة تُحلَّل في الذاكرة ولا تُحفظ ولا تُرسل.
+  معايرة محفوظة: خط الإصابة، الحساسية، تأخير النقر، عدد المسارات،
+  خطوط معايرة اختيارية. إيقاف فوري من الحبة/الإشعار/«وقف اللعب»،
+  وإحصاء جلسة مقاس (نقرات، مدة، إطارات/ثانية). شاشة عرض وتدريب
+  داخل التطبيق: لعبة بلاطات مرسومة عندنا يلعبها نفس المحرك من
+  بكسلاتها بلا معرفة مسبقة بمواضعها. لعب فردي بطلب المستخدم فقط،
+  بلا إخفاء أنه آلي وبلا تجاوز أي كشف أو حماية.
+- حبة استماع حية (v1.3): «أسمعك» بنبضة، ونص الكلام يكبر لحظيًا
+  أثناء النطق، ثم حالة التنفيذ باسم الخطوة وعدّاد نقرات أثناء اللعب.
+- وضع الذكاء البصري (اختياري): بمفتاح Gemini الخاص بالمستخدم فقط
+  (مشفّر AES-GCM عبر Android Keystore). حلقة حتى ١٢ خطوة: لقطة شاشة +
+  قائمة عناصر مرقمة ← JSON فعل واحد ← تنفيذ، مع بطاقة تأكيد قبل أي خطوة
+  حساسة (إرسال/دفع/حذف/تثبيت) ما لم يعطّلها المستخدم.
+- حدود صارمة: لا كتابة كلمات مرور أو رموز تحقق أبدًا (التوقف وطلب
+  إدخالها من المستخدم)، لا تسجيل نصوص مكتوبة، اللقطة تُرسل فقط أثناء
+  مهمة ذكاء بصري وبمفتاح المستخدم، والوضع المحلي لا يرسل شيئًا.
 
-Fully offline by default for everyone: no downloadable libraries or
-models, and not a single network request from the app in the default
-mode, understanding natural dialect and formal Arabic. Cloud modes are
-an explicit opt-in, off by default, and use only your own key.
+## البناء
 
-## المزايا / Features
-
-- **مخطط محلي بلا مفتاح**: فتح التطبيقات، أوامر مركّبة متسلسلة،
-  منبهات ومؤقتات، صوت/واي فاي/بلوتوث، اتصال برقم، بحث يوتيوب، وقاموس
-  أسماء بديلة عربي/إنجليزي مع «هل تقصد؟» وتعلّم محلي.
-- **Keyless local planner**: open apps, chained compound commands,
-  alarms and timers, volume/Wi-Fi/Bluetooth, dial a number, YouTube
-  search, and an Arabic/English alias dictionary with "did you mean?"
-  and local learning.
-- **ذكاء عند الحاجة (اختياري)**: إن لم يفهم المحلي، يخطط مزود نصي
-  بمفتاحك (Groq/OpenRouter/Gemini) من أمرك وأسماء العناصر الظاهرة فقط،
-  بلا لقطة شاشة، مع اختيار نموذج تلقائي من قائمة المزود الحية.
-- **AI when needed (optional)**: if local parsing fails, a text provider
-  with your key (Groq/OpenRouter/Gemini) plans from your command and the
-  visible element names only — no screenshot — with automatic model
-  selection from the provider's live list.
-- **ذكاء بصري (اختياري)**: بمفتاح Gemini الخاص بك، حلقة خطوات بلقطة
-  شاشة وعناصر مرقمة، وبطاقة تأكيد قبل أي خطوة حساسة.
-- **Visual AI (optional)**: with your own Gemini key, a step loop using a
-  screenshot and numbered elements, with a confirmation card before any
-  sensitive step.
-- **لاعب بيانو محلي (v1.3)**: «العب لعبة البيانو» يفتح Magic Tiles
-  ويلعبها بمحرك رؤية بكسلات محلي سريع بلا أي نموذج ذكاء، مع معايرة
-  محفوظة وشاشة عرض وتدريب داخل التطبيق. التقاط الشاشة بموافقة أندرويد
-  كل جلسة، والإطارات تُحلَّل في الذاكرة ولا تُحفظ ولا تُرسل أبدًا.
-- **Local piano player (v1.3)**: "play the piano game" opens Magic
-  Tiles and plays it with a fast local pixel-vision engine and no AI
-  model, with saved calibration and an in-app demo/training screen.
-  Screen capture needs Android consent each session; frames are
-  analysed in memory and never saved or sent.
-- **أوفلاين كامل و«علّمها» (v1.4)**: مؤشر «أوفلاين كامل» في الواجهة
-  والحبة، والأمر غير المفهوم يعرض التعليم والأمثلة بدل إرساله لأي
-  مكان. «علّمها» تسجّل روتيناتك (فتح تطبيقات، نقرات بإحداثيات نسبية،
-  تمرير، توقيتات) بلا تسجيل نصوص مكتوبة أو كلمات مرور أبدًا، وتسمّيها
-  بعبارة تستدعيها بصوتك بمطابقة ضبابية وإيقاف فوري.
-- **Fully offline and "teach it" routines (v1.4)**: a "fully offline"
-  indicator in the UI and pill; an ununderstood command offers teaching
-  and examples instead of being sent anywhere. Record your own routines
-  (app opens, relative-coordinate taps, swipes, timings) — never typed
-  text or passwords — name them with a phrase, and replay them by voice
-  with fuzzy matching and instant stop.
-- **نوايا أوفلاين قوية ورؤية ألوان (v1.4)**: كشاف فعلي، موسيقى، لقطة
-  شاشة، قفل، تقسيم شاشة، عدم إزعاج بعد صلاحية مرة وحدة، صفحات
-  إعدادات محددة، ساعة/تاريخ، حساب منطوق بالأعداد العربية، «وين زر
-  كذا» مع علامة مكان، وضعا نوم/شغل قابلان للتعديل، و«اضغط على اللون
-  الأحمر» يجد أكبر تجمع لوني وينقر مركزه — الإطارات في الذاكرة فقط.
-- **Strong offline intents and colour vision (v1.4)**: real flashlight,
-  music controls, screenshot, lock, split screen, Do Not Disturb after a
-  one-time grant, specific settings pages, time/date, spoken arithmetic
-  with Arabic number words, "where is that button" with a marker,
-  editable sleep/work modes, and "tap the red" finding the largest colour
-  cluster and tapping its centre — frames stay in memory only.
-
-## الخصوصية وحدود الأمان / Privacy and safety limits
-
-اقرأ هذا القسم قبل التثبيت؛ التطبيق يستخدم خدمة إمكانية الوصول لتنفيذ
-أوامرك، وهذا صلاحية قوية.
-
-Read this before installing; the app uses an accessibility service to
-carry out your commands, which is a powerful permission.
-
-- **لا كتابة كلمات مرور أو رموز تحقق أبدًا**: عند أي حقل كلمة مرور أو
-  رمز، يتوقف التطبيق ويطلب منك إدخاله بنفسك. لا استثناء.
-- **Never types passwords or verification codes**: at any password or
-  code field the app stops and asks you to enter it yourself. No
-  exceptions.
-- **الخطوات الخطرة تحتاج تأكيدك**: الإرسال والدفع والحذف والتثبيت
-  وأمثالها تعرض بطاقة تأكيد قبل التنفيذ (يمكنك تعطيلها من الإعدادات
-  على مسؤوليتك).
-- **Dangerous steps need your confirmation**: sending, paying, deleting,
-  installing and similar actions show a confirmation card first (you can
-  disable it in settings, at your own risk).
-- **الوضع المحلي لا يرسل شيئًا**: لا إنترنت ولا حساب. مفاتيح الذكاء
-  مفاتيحك أنت، تُحفظ مشفّرة على الجهاز (AES-GCM عبر Android Keystore)
-  ولا تُضمَّن أي مفاتيح في التطبيق.
-- **Local mode sends nothing**: no internet, no account. AI keys are your
-  own, stored encrypted on-device (AES-GCM via Android Keystore); no keys
-  are bundled with the app.
-- **ما يُرسل في أوضاع الذكاء فقط**: الوضع النصي يرسل أمرك وأسماء
-  العناصر الظاهرة؛ الوضع البصري يرسل لقطة شاشة أثناء المهمة فقط،
-  وكلاهما لمزودك بمفتاحك. لا تسجيل للنصوص التي تكتبها.
-- **What AI modes send, and only then**: text mode sends your command and
-  visible element names; visual mode sends a screenshot during the task
-  only — both to your provider with your key. Text you type is not
-  recorded.
-- الصلاحيات: ميكروفون لأوامرك الصوتية، إمكانية وصول للتنفيذ، رسم فوق
-  التطبيقات للحبة العائمة وبطاقات التأكيد، قائمة التطبيقات لمطابقة
-  الأسماء على الجهاز، إنترنت لأوضاع الذكاء الاختيارية فقط، ومنبهات.
-  لاعب البيانو يضيف خدمة أمامية وإشعارات لجلسة اللعب فقط، مع موافقة
-  التقاط شاشة من أندرويد كل جلسة. v1.4 يضيف الكشاف، وسياسة الإشعارات
-  لتبديل عدم الإزعاج بعد منحها مرة وحدة.
-- Permissions: microphone for your voice commands, accessibility to act,
-  draw-over-apps for the floating pill and confirmation cards, app list to
-  match names on-device, internet only for the optional AI modes, and
-  alarms. The piano player adds a foreground service and notifications
-  for the play session only, with Android screen-capture consent each
-  session. v1.4 adds the flashlight and notification-policy access to
-  toggle Do Not Disturb after a one-time grant.
-
-نفّذها أداة شخصية لهاتفك أنت؛ لا تستخدمها للتحكم بهاتف شخص آخر دون
-علمه وموافقته الصريحة.
-
-Naffidha is a personal tool for your own phone; do not use it to control
-someone else's phone without their knowledge and explicit consent.
-
-## البناء / Building
-
-المتطلبات: JDK 17 وAndroid SDK (build-tools 34). البناء بدون Gradle:
-
-Requirements: JDK 17 and the Android SDK (build-tools 34). No Gradle:
-
-```sh
-export ANDROID_HOME="$HOME/Android/Sdk"
-./build.sh            # ينتج Naffidha.apk / produces Naffidha.apk
+```bash
+./build-native.sh     # أولًا: يجلب llama.cpp المثبّت (MIT) ويبني
+                      # native/prebuilt/arm64-v8a/libnaffidha_local.so
+./build.sh            # ثم: اختبارات المضيف وبناء وتوقيع APK
 ```
 
-عند أول بناء يولّد السكربت مفتاح توقيع خاصًا بك (`naffidha-release.p12`
-و`signing.properties`) — احتفظ بهما خارج Git ولا تشاركهما؛ بدونهما لا
-يمكن تحديث نسخة مثبتة بمفتاح مختلف.
+يحتاج Android SDK (build-tools 34.0.0 + platform android-34) وJDK،
+وللمكتبة الأصلية Android NDK وCMake وgit واتصالًا لجلب llama.cpp
+المثبّت عند commit محدد. المستودع نصي فقط: لا ملف `.so` جاهز ولا
+نموذج GGUF داخله، فبدون خطوة `build-native.sh` يفشل `build.sh`
+عمدًا برسالة واضحة بدل بناء APK ناقص. النموذج نفسه ينزّله
+المستخدم من داخل التطبيق بزرّه فقط، ولا يُبنى مع APK.
+مفتاح التوقيع `naffidha-release.p12` + `signing.properties` يولّدان
+تلقائيًا عند أول بناء ويبقيان خارج حزمة المصدر؛ أعد استخدامهما لكل
+إصدار لاحق حتى يثبّت التحديث فوق السابق محتفظًا بالإعدادات والمفتاح.
 
-On first build the script generates your own signing key
-(`naffidha-release.p12` and `signing.properties`) — keep both out of Git
-and never share them; without them an installed copy cannot be updated
-under a different key.
+## الاختبارات
+
+`tests/TestMain.java` — اختبارات JVM على المضيف للفئات النقية
+(التطبيع العربي، كلمات الأعداد، أوقات المنبه، تحليل الأوامر، تحليل
+JSON الأفعال، كشف الخطورة). تعمل تلقائيًا داخل `build.sh`.
+
+## بنية الكود
+
+- `Arabic` / `CommandParser` / `AgentJson` / `AppAliases` / `Learned` /
+  `ModelSelect` / `GeminiRequest` — فئات نقية بلا أندرويد (منها ترتيب
+  مرشحي النماذج وصيغة thinking حسب الجيل).
+- `AgentService` — خدمة إمكانية الوصول (شجرة العقد، نقر، كتابة، تمرير، لقطة).
+- `Overlay` — الحبة العائمة وبطاقات التأكيد/النص/الخطأ.
+- `Voice` — تعرّف صوتي على الجهاز أولًا عند توفره، ar-YE ثم ar-SA، ونتائج جزئية.
+- `OfflinePolicy` / `Routines` / `ColorFinder` / `SpokenCalc` — فئات نقية: حارس الأوفلاين، روتينات «علّمها»، تجمعات الألوان، الحساب المنطوق.
+- `Executor` — المخطط المحلي + حلقة الذكاء البصري.
+- `Gemini` — عميل generateContent بمفتاح المستخدم (ترويسة، لا رابط).
+- `AiProviders` — Groq/OpenRouter (متوافق OpenAI) + Gemini نصي/بصري،
+  مع اكتشاف النموذج التلقائي من قائمة المزود الحية عند «تلقائي» أو 404.
+- `PianoEngine` — محرك بكسلات لاعب البيانو (نقي، مختبر بإطارات اصطناعية).
+- `PianoCaptureService` / `CapturePermissionActivity` — جلسة التقاط
+  بموافقة كل مرة وخدمة أمامية بإشعار وإيقاف.
+- `PianoDemoActivity` — شاشة العرض والتدريب (لعبة بلاطاتنا).
+- `Prefs` — الإعدادات والمفتاح المشفّر والسجل ومعايرة البيانو.
+- `MainActivity` — الواجهة العربية RTL الداكنة.
 
 ## المطوّر والتواصل / Developer and contact
 
-**Dev Mishari** — قسم «معلوماتي» داخل التطبيق يجمع روابط التواصل:
-واتساب، تيليغرام [@TheLoneSpider](https://t.me/TheLoneSpider)،
-قناة تيليغرام [TheLoneSpiderDev](https://t.me/TheLoneSpiderDev)،
-إنستغرام [@dev_mishari](https://instagram.com/dev_mishari)،
-يوتيوب [@thelonespiderdev](https://youtube.com/@thelonespiderdev)،
-وGitHub: [devmishari2007/Naffidha](https://github.com/devmishari2007/Naffidha).
-
-**Dev Mishari** — the in-app "About the developer" section collects
-the contact links: WhatsApp, Telegram
-[@TheLoneSpider](https://t.me/TheLoneSpider), Telegram channel
-[TheLoneSpiderDev](https://t.me/TheLoneSpiderDev), Instagram
-[@dev_mishari](https://instagram.com/dev_mishari), YouTube
-[@thelonespiderdev](https://youtube.com/@thelonespiderdev), and
-GitHub: [devmishari2007/Naffidha](https://github.com/devmishari2007/Naffidha).
-
-## الرخصة / License
-
-MIT — انظر [LICENSE](LICENSE). / MIT — see [LICENSE](LICENSE).
-
-`build.sh` يشغّل اختبارات المضيف أولًا ثم يبني. / `build.sh` runs the
-host tests first, then builds.
+**Dev Mishari** — قسم «معلوماتي» داخل التطبيق: واتساب، تيليغرام [@TheLoneSpider](https://t.me/TheLoneSpider)، قناة [TheLoneSpiderDev](https://t.me/TheLoneSpiderDev)، إنستغرام [@dev_mishari](https://instagram.com/dev_mishari)، يوتيوب [@thelonespiderdev](https://youtube.com/@thelonespiderdev)، وGitHub: [devmishari2007/Naffidha](https://github.com/devmishari2007/Naffidha).

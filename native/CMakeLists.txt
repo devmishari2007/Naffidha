@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.22)
+project(naffidha_local CXX)
+set(CMAKE_CXX_STANDARD 17)
+# llama.cpp (MIT) pinned commit e7cf044795a45a80a7882f2399a462ab7135e521,
+# fetched by build-native.sh into native/llama.cpp (not vendored).
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp llama_build)
+add_library(naffidha_local SHARED naffidha_local.cpp)
+target_link_libraries(naffidha_local PRIVATE llama log)
+target_compile_options(naffidha_local PRIVATE -O3 -fvisibility=hidden)
