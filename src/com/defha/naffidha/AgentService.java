@@ -196,6 +196,27 @@ public class AgentService extends AccessibilityService {
         return fallback;
     }
 
+    /**
+     * Find a confident game start button (Play / العب / ابدأ / تشغيل),
+     * clickable preferred, exact label only — never a guess tap.
+     */
+    public Node findStartButton() {
+        String[] words = {"play", "العب", "ابدأ", "ابدا", "تشغيل", "start",
+                "العب الآن", "ابدأ اللعب", "▶", "►"};
+        Node fallback = null;
+        for (Node n : snapshot(200)) {
+            String label = Arabic.normalize(n.label());
+            if (label.isEmpty()) continue;
+            for (String w : words) {
+                if (label.equals(Arabic.normalize(w))) {
+                    if (n.clickable) return n;
+                    if (fallback == null) fallback = n;
+                }
+            }
+        }
+        return fallback;
+    }
+
     /** Find a send/search button by description or text. */
     public Node findSendButton() {
         String[] words = {"ارسال", "send", "بحث", "search", "ابعت", "نشر", "post"};
@@ -282,6 +303,119 @@ public class AgentService extends AccessibilityService {
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, 320))
                 .build();
         return dispatchGesture(gesture, null, null);
+    }
+
+    // --------------------------------------------------------- piano taps
+
+    /** One piano tap/hold in real display pixels. */
+    public static final class PianoTap {
+        public int x;
+        public int y;
+        public long holdMs;
+        public PianoTap(int x, int y, long holdMs) {
+            this.x = x;
+            this.y = y;
+            this.holdMs = holdMs;
+        }
+    }
+
+    private static final class ActiveHold {
+        GestureDescription.StrokeDescription stroke;
+        Path path;
+        long endsAtMs;
+        long segmentEndsAtMs;
+    }
+
+    private final java.util.List<ActiveHold> activeHolds =
+            new java.util.ArrayList<>();
+
+    /**
+     * Dispatch several taps in ONE gesture (double tiles land together).
+     * Long tiles become continued strokes: while a hold is active, any
+     * new gesture re-includes its continuation so the finger stays down
+     * instead of being cancelled by the next tap.
+     */
+    public synchronized boolean pianoTaps(java.util.List<PianoTap> taps) {
+        long now = System.currentTimeMillis();
+        GestureDescription.Builder builder = new GestureDescription.Builder();
+        boolean any = false;
+
+        // Continue or finish active holds. On a bare tick (no new taps)
+        // only dispatch when a hold segment is about to end, so the
+        // finger is not restarted every frame; when new taps arrive the
+        // continuation rides along so the hold is never cancelled.
+        boolean hasTaps = taps != null && !taps.isEmpty();
+        java.util.Iterator<ActiveHold> it = activeHolds.iterator();
+        while (it.hasNext()) {
+            ActiveHold hold = it.next();
+            long remaining = hold.endsAtMs - now;
+            if (!hasTaps && remaining > 30
+                    && now < hold.segmentEndsAtMs - 90) {
+                continue;
+            }
+            try {
+                if (remaining <= 30) {
+                    builder.addStroke(hold.stroke.continueStroke(
+                            hold.path, 0, Math.max(20, remaining), false));
+                    it.remove();
+                } else {
+                    long segment = Math.min(remaining, 400);
+                    GestureDescription.StrokeDescription next =
+                            hold.stroke.continueStroke(hold.path, 0,
+                                    segment, true);
+                    hold.stroke = next;
+                    hold.segmentEndsAtMs = now + segment;
+                    builder.addStroke(next);
+                }
+                any = true;
+            } catch (Exception e) {
+                it.remove();
+            }
+        }
+
+        if (taps != null) {
+            for (PianoTap tap : taps) {
+                Path path = new Path();
+                path.moveTo(tap.x, tap.y);
+                if (tap.holdMs > 120) {
+                    long first = Math.min(tap.holdMs, 400);
+                    GestureDescription.StrokeDescription stroke =
+                            new GestureDescription.StrokeDescription(
+                                    path, 0, first, true);
+                    ActiveHold hold = new ActiveHold();
+                    hold.stroke = stroke;
+                    hold.path = path;
+                    hold.endsAtMs = now + tap.holdMs;
+                    hold.segmentEndsAtMs = now + first;
+                    activeHolds.add(hold);
+                    builder.addStroke(stroke);
+                } else {
+                    builder.addStroke(new GestureDescription.StrokeDescription(
+                            path, 0, 55));
+                }
+                any = true;
+            }
+        }
+        if (!any) return false;
+        try {
+            return dispatchGesture(builder.build(), null, null);
+        } catch (Exception e) {
+            activeHolds.clear();
+            return false;
+        }
+    }
+
+    /** Keep holds alive / release them on time even with no new taps. */
+    public synchronized void pianoTick() {
+        if (!activeHolds.isEmpty()) pianoTaps(null);
+    }
+
+    public synchronized void pianoReleaseAll() {
+        if (activeHolds.isEmpty()) return;
+        // Force every hold to finish in one last gesture.
+        for (ActiveHold hold : activeHolds) hold.endsAtMs = 0;
+        pianoTaps(null);
+        activeHolds.clear();
     }
 
     // -------------------------------------------------------------- global

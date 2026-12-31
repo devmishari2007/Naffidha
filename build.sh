@@ -23,8 +23,8 @@ fi
 BT="$ANDROID_HOME/build-tools/34.0.0"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 OUT="${1:-./Naffidha.apk}"
-VERSION_CODE="${VERSION_CODE:-4}"
-VERSION_NAME="${VERSION_NAME:-1.2}"
+VERSION_CODE="${VERSION_CODE:-5}"
+VERSION_NAME="${VERSION_NAME:-1.3}"
 MIN_SDK=30
 
 echo "==> Running host JVM tests (pure classes)"
@@ -37,6 +37,7 @@ javac -encoding UTF-8 -d build/test-classes \
   src/com/defha/naffidha/Learned.java \
   src/com/defha/naffidha/ModelSelect.java \
   src/com/defha/naffidha/GeminiRequest.java \
+  src/com/defha/naffidha/PianoEngine.java \
   tests/TestMain.java
 java -cp build/test-classes TestMain
 

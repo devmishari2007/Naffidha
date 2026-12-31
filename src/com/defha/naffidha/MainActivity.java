@@ -16,6 +16,7 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -122,6 +123,7 @@ public class MainActivity extends Activity {
         root.addView(heroCard());
         root.addView(permissionsCard());
         root.addView(commandCard());
+        root.addView(pianoCard());
         root.addView(modeCard());
         root.addView(providersCard());
         root.addView(learnedCard());
@@ -141,7 +143,9 @@ public class MainActivity extends Activity {
                 "خصوصيتك: المحلي لا يرسل شيئًا لأي مكان. مخطط الذكاء يرسل أمرك "
                         + "وأسماء العناصر الظاهرة فقط لمزودك وبمفتاحك، والبصري يرسل "
                         + "لقطة شاشة أيضًا. كلمات المرور ورموز التحقق لا تُكتب ولا "
-                        + "تُحفظ ولا تُرسل أبدًا.",
+                        + "تُحفظ ولا تُرسل أبدًا. لاعب البيانو يطلب موافقتك على "
+                        + "التقاط الشاشة كل جلسة، ويحلّل الإطارات في الذاكرة "
+                        + "فقط فلا تُحفظ ولا تُرسل.",
                 13, Ui.MUTED);
         privacy.setLineSpacing(0, 1.3f);
         root.addView(privacy);
@@ -318,6 +322,8 @@ public class MainActivity extends Activity {
                 "احتاج الى الذهاب الى جيمينا",
                 "افتح المتجر وابحث عن تطبيق Planivo",
                 "اقرأ الشاشة",
+                "العب لعبة البيانو",
+                "فوت لي على لعبة البيانو والعب",
         };
         HorizontalScrollView chipsScroll = new HorizontalScrollView(this);
         chipsScroll.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -351,6 +357,201 @@ public class MainActivity extends Activity {
             return;
         }
         Executor.execute(this, command);
+    }
+
+    // ---------------------------------------------------------- piano card
+
+    private TextView pianoStatsView;
+    private TextView pianoLinesToggle;
+    private final java.util.Map<Integer, TextView> pianoLaneChips =
+            new java.util.LinkedHashMap<>();
+
+    private View pianoCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(sectionTitle("لاعب البيانو"));
+        card.addView(Ui.spacer(this, 6));
+        TextView hint = Ui.text(this,
+                "قل «العب لعبة البيانو» أو «فوت لي على لعبة البيانو والعب»: "
+                        + "أفتح اللعبة وألعبها بنفسي. اللعب لا يحتاج ذكاءً؛ "
+                        + "محرك بكسلات محلي سريع يرى البلاطات وينقرها. "
+                        + "بيطلب أندرويد موافقتك على التقاط الشاشة كل جلسة، "
+                        + "والإطارات تُحلَّل في الذاكرة فقط فلا تُحفظ ولا تُرسل. "
+                        + "الإيقاف فورًا من الحبة أو الإشعار أو بقول «وقف اللعب».",
+                13, Ui.MUTED);
+        hint.setLineSpacing(0, 1.3f);
+        card.addView(hint);
+        card.addView(Ui.spacer(this, 12));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        TextView demo = Ui.primaryButton(this, "شاشة العرض والتدريب");
+        LinearLayout.LayoutParams demoLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f);
+        demoLp.setMarginEnd(Ui.dp(this, 8));
+        demo.setLayoutParams(demoLp);
+        demo.setOnClickListener(v -> {
+            requestNotificationPermission();
+            startActivity(new Intent(this, PianoDemoActivity.class));
+        });
+        row.addView(demo);
+
+        TextView play = Ui.softButton(this, "العب لعبة البيانو");
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        playLp.setMarginEnd(Ui.dp(this, 8));
+        play.setLayoutParams(playLp);
+        play.setOnClickListener(v -> {
+            requestNotificationPermission();
+            Executor.execute(this, "العب لعبة البيانو");
+        });
+        row.addView(play);
+
+        TextView stop = Ui.softButton(this, "وقف اللعب");
+        stop.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f));
+        stop.setOnClickListener(v -> Executor.stopPiano());
+        row.addView(stop);
+        card.addView(row);
+        card.addView(Ui.spacer(this, 12));
+
+        card.addView(Ui.text(this, "المعايرة (تُحفظ على هاتفك)", 14, Ui.TEXT));
+        card.addView(Ui.spacer(this, 8));
+
+        // Lanes selector
+        LinearLayout lanesRow = new LinearLayout(this);
+        lanesRow.setOrientation(LinearLayout.HORIZONTAL);
+        lanesRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        lanesRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView lanesLabel = Ui.text(this, "المسارات", 13, Ui.MUTED);
+        lanesRow.addView(lanesLabel, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        for (int lanes = 4; lanes <= 6; lanes++) {
+            final int value = lanes;
+            TextView chip = Ui.softButton(this, String.valueOf(lanes));
+            chip.setTextSize(13);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 52), LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMarginStart(Ui.dp(this, 8));
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> {
+                Prefs.setPianoLanes(this, value);
+                refreshPianoCalibration();
+            });
+            pianoLaneChips.put(lanes, chip);
+            lanesRow.addView(chip);
+        }
+        card.addView(lanesRow);
+        card.addView(Ui.spacer(this, 10));
+
+        card.addView(calibrationSlider("موضع خط الإصابة",
+                Prefs.pianoHitPercent(this), 60, 95, "%",
+                value -> Prefs.setPianoHitPercent(this, value)));
+        card.addView(calibrationSlider("الحساسية",
+                Prefs.pianoSensitivity(this), 0, 100, "",
+                value -> Prefs.setPianoSensitivity(this, value)));
+        card.addView(calibrationSlider("تأخير النقر",
+                Prefs.pianoTapDelayMs(this), 0, 200, "ms",
+                value -> Prefs.setPianoTapDelayMs(this, value)));
+
+        LinearLayout linesRow = new LinearLayout(this);
+        linesRow.setOrientation(LinearLayout.HORIZONTAL);
+        linesRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        linesRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView linesLabel = Ui.text(this,
+                "إظهار خطوط المسارات فوق اللعبة للمعايرة", 13, Ui.MUTED);
+        linesLabel.setLineSpacing(0, 1.25f);
+        linesRow.addView(linesLabel, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        pianoLinesToggle = Ui.softButton(this, "معطّل");
+        pianoLinesToggle.setOnClickListener(v -> {
+            boolean next = !Prefs.pianoShowLines(this);
+            Prefs.setPianoShowLines(this, next);
+            refreshPianoCalibration();
+            if (next && Settings.canDrawOverlays(this)) {
+                Overlay.showCalibrationLines(Prefs.pianoLanes(this),
+                        Prefs.pianoHitPercent(this) / 100f);
+                Toast.makeText(this,
+                        "الخطوط ظاهرة للمعايرة. عطّلها هنا لإخفائها.",
+                        Toast.LENGTH_LONG).show();
+            } else {
+                Overlay.hideCalibrationLines();
+            }
+        });
+        linesRow.addView(pianoLinesToggle);
+        card.addView(Ui.spacer(this, 6));
+        card.addView(linesRow);
+        card.addView(Ui.spacer(this, 10));
+
+        pianoStatsView = Ui.text(this,
+                "جرّب شاشة العرض أولًا: نفس المحرك يلعب بلاطاتنا من بكسلاتها.",
+                13, Ui.MUTED);
+        pianoStatsView.setLineSpacing(0, 1.3f);
+        card.addView(pianoStatsView);
+        refreshPianoCalibration();
+        return card;
+    }
+
+    private interface SliderSink {
+        void onValue(int value);
+    }
+
+    private View calibrationSlider(String label, int initial, int min, int max,
+                                   String unit, SliderSink sink) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        TextView valueView = Ui.text(this,
+                label + ": " + initial + unit, 13, Ui.TEXT);
+        box.addView(valueView);
+        SeekBar bar = new SeekBar(this);
+        bar.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        bar.setMax(max - min);
+        bar.setProgress(initial - min);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar,
+                                                    int progress, boolean fromUser) {
+                int value = min + progress;
+                valueView.setText(label + ": " + value + unit);
+                sink.onValue(value);
+                if (Prefs.pianoShowLines(MainActivity.this)
+                        && Settings.canDrawOverlays(MainActivity.this)) {
+                    Overlay.showCalibrationLines(Prefs.pianoLanes(MainActivity.this),
+                            Prefs.pianoHitPercent(MainActivity.this) / 100f);
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        box.addView(bar);
+        return box;
+    }
+
+    private void refreshPianoCalibration() {
+        int lanes = Prefs.pianoLanes(this);
+        for (java.util.Map.Entry<Integer, TextView> kv : pianoLaneChips.entrySet()) {
+            boolean active = kv.getKey() == lanes;
+            kv.getValue().setBackground(active
+                    ? Ui.gradient(this, 12) : Ui.rounded(Ui.CARD_SOFT, 12, this));
+            kv.getValue().setTextColor(active ? Color.WHITE : Ui.TEXT);
+        }
+        if (pianoLinesToggle != null) {
+            boolean on = Prefs.pianoShowLines(this);
+            pianoLinesToggle.setText(on ? "مفعّل" : "معطّل");
+            pianoLinesToggle.setBackground(on
+                    ? Ui.gradient(this, 12) : Ui.rounded(Ui.CARD_SOFT, 12, this));
+            pianoLinesToggle.setTextColor(on ? Color.WHITE : Ui.MUTED);
+        }
+    }
+
+    private void requestNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS}, 12);
+        }
     }
 
     private View modeCard() {
@@ -696,10 +897,11 @@ public class MainActivity extends Activity {
         card.addView(sectionTitle("نموذج ذكاء محلي كامل؟"));
         card.addView(Ui.spacer(this, 8));
         TextView body = Ui.text(this,
-                "يُجهَّز بالكامل لـ v1.2: نموذج ذكاء يعمل على هاتفك بلا نت وبلا "
+                "يُجهَّز لإصدار قادم: نموذج ذكاء يعمل على هاتفك بلا نت وبلا "
                         + "مفتاح، بتنزيل يدوي تختاره أنت، ويفهم اللهجات العربية. "
-                        + "في v1.1 الحالية الفهم المحلي بقواعد لهجية وفصحى موسعة، "
-                        + "ومخطط الذكاء المجاني للأوامر المعقدة.",
+                        + "حاليًا الفهم المحلي بقواعد لهجية وفصحى موسعة، "
+                        + "ومخطط الذكاء المجاني للأوامر المعقدة، ولاعب البيانو "
+                        + "بمحرك بكسلات محلي لا يحتاج نموذجًا أصلًا.",
                 13, Ui.MUTED);
         body.setLineSpacing(0, 1.3f);
         card.addView(body);
@@ -714,7 +916,7 @@ public class MainActivity extends Activity {
         card.addView(toggle);
 
         localModelDetail = Ui.text(this,
-                "المتوقع في v1.2: تنزيل يدوي مرة وحدة بحجم تقريبي ١–١.٥ غيغابايت "
+                "المتوقع: تنزيل يدوي مرة وحدة بحجم تقريبي ١–١.٥ غيغابايت "
                         + "تضغطه أنت بنفسك (لا تنزيل تلقائي أبدًا)، فهم للهجات "
                         + "العربية والفصحى، وتخطيط أوامر معقدة بلا إنترنت. "
                         + "المقابل الصادق: أبطأ من مخطط الذكاء المجاني ويستهلك "

@@ -57,6 +57,21 @@ public final class Executor {
     public static void init(Context ctx) {
         appCtx = ctx.getApplicationContext();
         Overlay.init(appCtx);
+        PianoCaptureService.setListener(new PianoCaptureService.Listener() {
+            @Override public void onCaptureReady(String mode) {
+                Executor.onCaptureReady(mode);
+            }
+            @Override public void onCaptureDenied(String mode) {
+                Executor.onCaptureDenied(mode);
+            }
+            @Override public void onSessionStopped(long taps, long durationMs,
+                                                   double fps) {
+                Executor.onPianoSessionStopped(taps, durationMs, fps);
+            }
+            @Override public void onStats(long taps, double fps) {
+                PianoDemoActivity.onPianoStats(taps, fps);
+            }
+        });
     }
 
     public static void setStatusListener(StatusListener listener) {
@@ -110,12 +125,11 @@ public final class Executor {
             return;
         }
         stopRequested = false;
-        Overlay.setPill("اسمعك… تكلّم", true, Ui.CYAN);
-        status("اسمعك… تكلّم الآن.", true);
+        Overlay.setPillListening("");
+        status("أسمعك… تكلّم الآن.", true);
         Voice.start(appCtx, new Voice.Listener() {
             @Override public void onPartial(String text) {
-                String shown = text.length() > 42 ? text.substring(0, 42) + "…" : text;
-                Overlay.setPill(shown, true, Ui.CYAN);
+                Overlay.setPillListening(text);
                 status(text, true);
             }
 
@@ -128,7 +142,7 @@ public final class Executor {
             }
 
             @Override public void onListening() {
-                Overlay.setPill("اسمعك… تكلّم", true, Ui.CYAN);
+                Overlay.setPillListening("");
             }
         });
     }
@@ -137,12 +151,18 @@ public final class Executor {
         stopRequested = true;
         generation++;
         Voice.cancel();
+        boolean wasPiano = PianoCaptureService.isRunning();
+        if (wasPiano) {
+            PianoCaptureService.stopSession(appCtx);
+        }
         if (tts != null) {
             try { tts.stop(); } catch (Exception ignored) {}
         }
         Overlay.dismissCard();
-        Overlay.setPill("أوقفت التنفيذ", false, Ui.AMBER);
-        MAIN.postDelayed(() -> Overlay.setPill("استماع", false, Ui.CYAN), 1800);
+        if (!wasPiano) {
+            Overlay.setPill("أوقفت التنفيذ", false, Ui.AMBER);
+            MAIN.postDelayed(() -> Overlay.setPill("استماع", false, Ui.CYAN), 1800);
+        }
         status("أوقفت التنفيذ.", false);
     }
 
@@ -164,6 +184,13 @@ public final class Executor {
         String effective = learned != null ? learned : command;
         if (learned != null) step("تعلّمتها منك قبل: " + learned);
 
+        // Piano intention spans the whole phrase («فوت على البيانو
+        // والعب») so it is parsed before sequence splitting.
+        CommandParser.Parsed piano = CommandParser.parsePiano(effective);
+        if (piano != null) {
+            runLocal(piano, gen, () -> {}, command);
+            return;
+        }
         List<String> segments = CommandParser.splitSequence(effective);
         runSegments(segments, 0, gen, command);
     }
@@ -473,10 +500,128 @@ public final class Executor {
                 later(next, 500);
                 break;
             }
+            case PLAY_PIANO: {
+                startPianoGame(gen);
+                later(next, 500);
+                break;
+            }
+            case STOP_PIANO: {
+                stopPiano();
+                later(next, 300);
+                break;
+            }
             default:
                 error("ما فهمت هذا الأمر محليًا. جرّب: «افتح المتجر» أو فعّل الذكاء عند الحاجة.");
                 later(next, 300);
         }
+    }
+
+    // --------------------------------------------------------- piano game
+
+    /**
+     * «العب لعبة البيانو»: consent first (Android asks every session),
+     * then open the game, tap a confident start button if one exists,
+     * and arm the local pixel engine. No AI model plays; the engine
+     * reacts to pixels on-device and frames are never saved or sent.
+     */
+    public static void startPianoGame() {
+        startPianoGame(generation);
+    }
+
+    private static void startPianoGame(int gen) {
+        AgentService service = requireService();
+        if (service == null) return;
+        if (PianoCaptureService.isRunning() && PianoCaptureService.isArmed()) {
+            step("يلعب أصلًا…");
+            return;
+        }
+        step("وافق على التقاط الشاشة للعب…");
+        status("بيطلب أندرويد موافقتك على التقاط الشاشة لهذه الجلسة فقط. "
+                + "الإطارات تُحلَّل على هاتفك ولا تُحفظ ولا تُرسل.", true);
+        CapturePermissionActivity.request(appCtx, PianoCaptureService.MODE_GAME);
+    }
+
+    public static void stopPiano() {
+        boolean wasPiano = PianoCaptureService.isRunning();
+        if (wasPiano) {
+            PianoCaptureService.stopSession(appCtx);
+        } else {
+            done("ما في لعب شغال الآن. قل: العب لعبة البيانو");
+        }
+    }
+
+    public static boolean isPianoPlaying() {
+        return PianoCaptureService.isRunning() && PianoCaptureService.isArmed();
+    }
+
+    static void onCaptureReady(String mode) {
+        if (PianoCaptureService.MODE_DEMO.equals(mode)) {
+            PianoDemoActivity.onCaptureReady();
+            return;
+        }
+        final int gen = generation;
+        step("يفتح لعبة البيانو…");
+        MAIN.postDelayed(() -> {
+            if (!PianoCaptureService.isRunning()) return;
+            if (!openApp("Magic Tiles")) {
+                PianoCaptureService.stopSession(appCtx);
+                offerStoreSearch("Magic Tiles", gen, () -> {});
+                return;
+            }
+            step("ينتظر فتح اللعبة…");
+            MAIN.postDelayed(() -> {
+                if (!PianoCaptureService.isRunning()) return;
+                AgentService service = AgentService.get();
+                AgentService.Node start = service != null
+                        ? service.findStartButton() : null;
+                if (start != null && service.tapNode(start)) {
+                    step("ضغطت زر البدء، يلعب…");
+                    MAIN.postDelayed(() -> {
+                        if (PianoCaptureService.isRunning()) {
+                            PianoCaptureService.arm();
+                            Overlay.setPill("يلعب • نقرات 0", true, Ui.VIOLET);
+                            status("يلعب الآن. الإيقاف من الحبة أو الإشعار "
+                                    + "أو قل: وقف اللعب", true);
+                        }
+                    }, 700);
+                } else {
+                    // No confident start button: give the user time to
+                    // press start themselves, then play what appears.
+                    Overlay.setPill("اضغط بدء بنفسك… أبدأ بعد ٦ ثوانٍ",
+                            true, Ui.AMBER);
+                    status("ما لقيت زر بدء واضحًا. اضغط بدء في اللعبة "
+                            + "بنفسك، وسأبدأ اللعب بعد ٦ ثوانٍ.", true);
+                    MAIN.postDelayed(() -> {
+                        if (PianoCaptureService.isRunning()) {
+                            PianoCaptureService.arm();
+                            Overlay.setPill("يلعب • نقرات 0", true, Ui.VIOLET);
+                            status("يلعب الآن. الإيقاف من الحبة أو الإشعار "
+                                    + "أو قل: وقف اللعب", true);
+                        }
+                    }, 6000);
+                }
+            }, 2800);
+        }, 400);
+    }
+
+    static void onCaptureDenied(String mode) {
+        if (PianoCaptureService.MODE_DEMO.equals(mode)) {
+            PianoDemoActivity.onCaptureDenied();
+            return;
+        }
+        error("ألغيت إذن التقاط الشاشة، فما لعبت. الإطارات لا تُحفظ ولا تُرسل أبدًا.");
+    }
+
+    private static void onPianoSessionStopped(long taps, long durationMs,
+                                              double fps) {
+        PianoDemoActivity.onSessionStopped(taps, durationMs, fps);
+        long seconds = Math.max(0, durationMs / 1000);
+        String summary = "وقفت اللعب • نقرات " + taps
+                + " • " + seconds + " ثانية"
+                + (fps > 0 ? " • " + String.format(Locale.ROOT, "%.0f", fps)
+                        + " إطار/ثانية مقاسة" : "");
+        Overlay.pillDone(summary);
+        status(summary, false);
     }
 
     private static void confirmSend(String text, Runnable action) {

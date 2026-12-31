@@ -15,6 +15,13 @@
         tools:ignore="QueryAllPackagesPermission" />
     <!-- Setting alarms/timers through the clock app. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Piano player: foreground session while the user-granted screen
+         capture is live. Consent is asked by Android every session;
+         frames are analysed in memory, never saved or sent. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Showing the live piano-session notification with its stop action. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:label="@string/app_name"
@@ -41,6 +48,25 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Our own piano-tiles demo/training game the pixel engine plays. -->
+        <activity
+            android:name=".PianoDemoActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Transparent trampoline for Android's capture-consent dialog. -->
+        <activity
+            android:name=".CapturePermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Foreground capture session for the piano player. -->
+        <service
+            android:name=".PianoCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <service
             android:name=".AgentService"

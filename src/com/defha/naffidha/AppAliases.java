@@ -150,6 +150,11 @@ public final class AppAliases {
                 "الطقس", "طقس", "weather", "الأحوال الجوية");
         put("القرآن", new String[]{"com.quran.labs.androidquran"},
                 "القرآن", "القران", "quran", "المصحف");
+        put("Magic Tiles", new String[]{"com.youmusic.magictiles",
+                        "com.cmplay.tiles2", "com.magictiles.magictiles3"},
+                "البيانو", "لعبة البيانو", "لعبه البيانو", "بيانو",
+                "ماجيك تايلز", "ماجك تايلز", "البلاطات", "بلاطات البيانو",
+                "magic tiles", "piano tiles", "magictiles");
     }
 
     /** Exact alias lookup for a spoken name, or null. */

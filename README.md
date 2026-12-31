@@ -31,6 +31,15 @@ your own key.
 - **Visual AI (optional)**: with your own Gemini key, a step loop using a
   screenshot and numbered elements, with a confirmation card before any
   sensitive step.
+- **لاعب بيانو محلي (v1.3)**: «العب لعبة البيانو» يفتح Magic Tiles
+  ويلعبها بمحرك رؤية بكسلات محلي سريع بلا أي نموذج ذكاء، مع معايرة
+  محفوظة وشاشة عرض وتدريب داخل التطبيق. التقاط الشاشة بموافقة أندرويد
+  كل جلسة، والإطارات تُحلَّل في الذاكرة ولا تُحفظ ولا تُرسل أبدًا.
+- **Local piano player (v1.3)**: "play the piano game" opens Magic
+  Tiles and plays it with a fast local pixel-vision engine and no AI
+  model, with saved calibration and an in-app demo/training screen.
+  Screen capture needs Android consent each session; frames are
+  analysed in memory and never saved or sent.
 
 ## الخصوصية وحدود الأمان / Privacy and safety limits
 
@@ -67,10 +76,14 @@ carry out your commands, which is a powerful permission.
 - الصلاحيات: ميكروفون لأوامرك الصوتية، إمكانية وصول للتنفيذ، رسم فوق
   التطبيقات للحبة العائمة وبطاقات التأكيد، قائمة التطبيقات لمطابقة
   الأسماء على الجهاز، إنترنت لأوضاع الذكاء الاختيارية فقط، ومنبهات.
+  لاعب البيانو يضيف خدمة أمامية وإشعارات لجلسة اللعب فقط، مع موافقة
+  التقاط شاشة من أندرويد كل جلسة.
 - Permissions: microphone for your voice commands, accessibility to act,
   draw-over-apps for the floating pill and confirmation cards, app list to
   match names on-device, internet only for the optional AI modes, and
-  alarms.
+  alarms. The piano player adds a foreground service and notifications
+  for the play session only, with Android screen-capture consent each
+  session.
 
 نفّذها أداة شخصية لهاتفك أنت؛ لا تستخدمها للتحكم بهاتف شخص آخر دون
 علمه وموافقته الصريحة.

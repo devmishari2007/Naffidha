@@ -13,7 +13,7 @@ public final class CommandParser {
         BACK, HOME, RECENTS, NOTIFICATIONS, ALARM, TIMER,
         GOOGLE_SEARCH, YOUTUBE_SEARCH, OPEN_LINK, READ_SCREEN, STOP,
         OPEN_THEN_ASK, VOLUME_UP, VOLUME_DOWN, VOLUME_MUTE,
-        WIFI_PANEL, BLUETOOTH_PANEL, DIAL, UNKNOWN
+        WIFI_PANEL, BLUETOOTH_PANEL, DIAL, PLAY_PIANO, STOP_PIANO, UNKNOWN
     }
 
     public static final class Parsed {
@@ -90,6 +90,10 @@ public final class CommandParser {
             p.type = Type.STOP;
             return p;
         }
+
+        // ---- piano game: play it for me / stop playing
+        Parsed piano = parsePiano(p.original);
+        if (piano != null) return piano;
 
         // ---- compound open-then-ask
         String[] askMarkers = {" واساله ", " واسالها ", " واسال ", " وقل له ", " وقله ",
@@ -334,6 +338,78 @@ public final class CommandParser {
 
         p.type = Type.UNKNOWN;
         return p;
+    }
+
+    // ---------------------------------------------------------- piano game
+
+    private static final String[] PIANO_NAMES = {
+        "لعبه البيانو", "لعبة البيانو", "البيانو", "بيانو", "ماجيك تايلز",
+        "ماجك تايلز", "البلاطات", "بلاطات البيانو", "magic tiles",
+        "piano tiles", "magictiles",
+    };
+
+    /**
+     * «العب لعبة البيانو» / «فوت لي على لعبة البيانو» / «شغّل البيانو
+     * والعب عني» / «وقف اللعب» — dialect and Fusha. Callable on the
+     * whole compound command before sequence splitting, because
+     * «فوت على البيانو والعب» is one intention, not two commands.
+     * Returns null when the command is not about the piano game.
+     */
+    public static Parsed parsePiano(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return null;
+        String n = stripFiller(Arabic.normalize(raw.trim()));
+        String padded = " " + n + " ";
+
+        boolean mentionsPiano = false;
+        for (String name : PIANO_NAMES) {
+            if (padded.contains(" " + Arabic.normalize(name) + " ")
+                    || padded.contains(" " + Arabic.normalize(name))) {
+                mentionsPiano = true;
+                break;
+            }
+        }
+
+        boolean stopWord = Arabic.containsAny(padded,
+                " وقف ", " اوقف ", " وقفي ", " توقف ", " خلاص ", " بكفي ",
+                " يكفي ", " stop ");
+        boolean playWord = Arabic.containsAny(padded,
+                " العب ", " العبها ", " العبلي ", " العب لي ", " تلعب ",
+                " لعب ", " والعب ", " فوت ", " ادخل ", " شغل ", " افتح ",
+                " روح ", " اذهب ", " play ");
+        boolean playForMe = Arabic.containsAny(padded,
+                " العب عني ", " العب بدالي ", " العب مكاني ",
+                " العبها عني ", " والعب عني ");
+
+        if ((mentionsPiano || padded.contains(" اللعب ")
+                || padded.contains(" لعب ")) && stopWord && !playForMe) {
+            Parsed p = new Parsed();
+            p.original = raw.trim();
+            p.normalized = n;
+            p.type = Type.STOP_PIANO;
+            return p;
+        }
+        boolean bareName = false;
+        for (String name : PIANO_NAMES) {
+            String nn = Arabic.normalize(name);
+            if (n.equals(nn) || n.startsWith(nn + " ")) { bareName = true; break; }
+        }
+        if (mentionsPiano && (playWord || playForMe || bareName)) {
+            Parsed p = new Parsed();
+            p.original = raw.trim();
+            p.normalized = n;
+            p.type = Type.PLAY_PIANO;
+            p.arg = "Magic Tiles";
+            return p;
+        }
+        if (playForMe) {
+            Parsed p = new Parsed();
+            p.original = raw.trim();
+            p.normalized = n;
+            p.type = Type.PLAY_PIANO;
+            p.arg = "Magic Tiles";
+            return p;
+        }
+        return null;
     }
 
     // ------------------------------------------------------------- filler

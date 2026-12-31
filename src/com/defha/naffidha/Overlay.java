@@ -228,6 +228,23 @@ public final class Overlay {
         }
     }
 
+    /**
+     * Live listening state: «أسمعك» with a pulsing mic, and the spoken
+     * words growing in the pill as partial results arrive.
+     */
+    public static void setPillListening(String partialText) {
+        String partial = partialText == null ? "" : partialText.trim();
+        String label = partial.isEmpty() ? "أسمعك… تكلّم" : "أسمعك: " + partial;
+        setPill(label, true, Ui.CYAN);
+        MAIN.post(() -> {
+            if (pillMic != null) pillMic.setPulsing(true);
+            if (pillLabel != null) {
+                pillLabel.setMaxWidth(Ui.dp(appCtx, 240));
+                pillLabel.setMaxLines(3);
+            }
+        });
+    }
+
     /** Pill states: listening partials, executing step, done, error. */
     public static void setPill(String label, boolean showStop, int micColor) {
         MAIN.post(() -> {
@@ -245,6 +262,11 @@ public final class Overlay {
             pillLabel.setText(shown);
             pillStop.setVisibility(showStop ? View.VISIBLE : View.GONE);
             pillMic.setColor(micColor);
+            if (!shown.startsWith("أسمعك")) {
+                pillMic.setPulsing(false);
+                pillLabel.setMaxWidth(Ui.dp(appCtx, 190));
+                pillLabel.setMaxLines(2);
+            }
         });
     }
 
@@ -423,11 +445,92 @@ public final class Overlay {
         });
     }
 
+    // -------------------------------------------------- calibration lines
+
+    private static View linesView;
+
+    /**
+     * Optional lane/hit-line guides over the game for calibration.
+     * Red/orange on purpose: the pixel engine keys on dark and
+     * blue/violet tiles, so these lines never read as a tile.
+     * Not touchable; the game stays playable underneath.
+     */
+    public static void showCalibrationLines(int lanes, float hitLineFrac) {
+        MAIN.post(() -> {
+            if (appCtx == null || !canDraw()) return;
+            hideCalibrationLinesInternal();
+            linesView = new LinesView(appCtx, lanes, hitLineFrac);
+            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT);
+            params.gravity = Gravity.TOP | Gravity.START;
+            try {
+                wm.addView(linesView, params);
+            } catch (Exception ignored) {
+                linesView = null;
+            }
+        });
+    }
+
+    public static void hideCalibrationLines() {
+        MAIN.post(Overlay::hideCalibrationLinesInternal);
+    }
+
+    private static void hideCalibrationLinesInternal() {
+        if (linesView != null && wm != null) {
+            try { wm.removeView(linesView); } catch (Exception ignored) {}
+        }
+        linesView = null;
+    }
+
+    private static final class LinesView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int lanes;
+        private final float hitLineFrac;
+
+        LinesView(Context ctx, int lanes, float hitLineFrac) {
+            super(ctx);
+            this.lanes = Math.max(1, lanes);
+            this.hitLineFrac = hitLineFrac;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, w * 0.004f));
+            paint.setColor(Color.argb(200, 255, 92, 92));
+            for (int i = 1; i < lanes; i++) {
+                float x = w * i / lanes;
+                canvas.drawLine(x, 0, x, h, paint);
+            }
+            paint.setColor(Color.argb(235, 255, 170, 40));
+            paint.setStrokeWidth(Math.max(3f, w * 0.006f));
+            float hitY = h * hitLineFrac;
+            canvas.drawLine(0, hitY, w, hitY, paint);
+            // Lane centre dots on the hit line: where taps land.
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.argb(235, 255, 170, 40));
+            for (int i = 0; i < lanes; i++) {
+                float x = w * (i + 0.5f) / lanes;
+                canvas.drawCircle(x, hitY, Math.max(5f, w * 0.012f), paint);
+            }
+        }
+    }
+
     // ------------------------------------------------------------- mic icon
 
     static final class MicView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private int color = Ui.CYAN;
+        private boolean pulsing;
 
         MicView(Context ctx) {
             super(ctx);
@@ -439,11 +542,30 @@ public final class Overlay {
             invalidate();
         }
 
+        /** Breathing ring while listening, so «أسمعك» feels alive. */
+        void setPulsing(boolean value) {
+            if (pulsing == value) return;
+            pulsing = value;
+            invalidate();
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float w = getWidth();
             float h = getHeight();
+            if (pulsing) {
+                double phase = (System.currentTimeMillis() % 1100) / 1100.0;
+                float ringR = (float) (Math.min(w, h) * (0.30 + 0.20 * phase));
+                int alpha = (int) (170 * (1.0 - phase));
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(w * 0.07f);
+                paint.setColor(Color.argb(alpha,
+                        Color.red(color), Color.green(color), Color.blue(color)));
+                canvas.drawCircle(w * 0.5f, h * 0.46f, ringR, paint);
+                paint.setStyle(Paint.Style.FILL);
+                postInvalidateDelayed(50);
+            }
             paint.setColor(color);
             // capsule
             canvas.drawRoundRect(w * 0.36f, h * 0.06f, w * 0.64f, h * 0.58f,

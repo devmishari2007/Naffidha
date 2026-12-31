@@ -7,6 +7,7 @@ import com.defha.naffidha.AppAliases;
 import com.defha.naffidha.Learned;
 import com.defha.naffidha.ModelSelect;
 import com.defha.naffidha.GeminiRequest;
+import com.defha.naffidha.PianoEngine;
 
 /** Host JVM tests for the pure classes. Run: see README. */
 public class TestMain {
@@ -424,6 +425,198 @@ public class TestMain {
         eq("v111 ladder 2->done", -1, GeminiRequest.nextVariant(2));
         eq("v111 clamp variant high", 2, GeminiRequest.clampVariant(9));
         eq("v111 clamp variant low", 0, GeminiRequest.clampVariant(-3));
+
+
+        // ---- v1.3 piano commands (dialect + Fusha) ----
+        eq("v13 piano العب لعبة البيانو", Type.PLAY_PIANO,
+                CommandParser.parse("العب لعبة البيانو").type);
+        eq("v13 piano فوت لي على لعبة البيانو", Type.PLAY_PIANO,
+                CommandParser.parsePiano("فوت لي على لعبة البيانو").type);
+        eq("v13 piano فوت والعب compound", Type.PLAY_PIANO,
+                CommandParser.parsePiano("فوت على لعبة البيانو والعب").type);
+        eq("v13 piano شغل البيانو والعب عني", Type.PLAY_PIANO,
+                CommandParser.parsePiano("شغّل البيانو والعب عني").type);
+        eq("v13 piano بدي العب ماجيك تايلز", Type.PLAY_PIANO,
+                CommandParser.parse("بدي العب ماجيك تايلز").type);
+        eq("v13 piano العب البلاطات", Type.PLAY_PIANO,
+                CommandParser.parse("العب البلاطات").type);
+        eq("v13 piano magic tiles english", Type.PLAY_PIANO,
+                CommandParser.parsePiano("play magic tiles").type);
+        eq("v13 piano وقف اللعب", Type.STOP_PIANO,
+                CommandParser.parse("وقف اللعب").type);
+        eq("v13 piano اوقف البيانو", Type.STOP_PIANO,
+                CommandParser.parsePiano("أوقف البيانو").type);
+        check("v13 piano alias exact", AppAliases.exact("البيانو") != null
+                && AppAliases.exact("ماجيك تايلز") != null);
+        check("v13 not piano open whatsapp",
+                CommandParser.parsePiano("افتح واتساب") == null);
+
+        // ---- v1.3 piano pixel engine on synthetic frames ----
+        // Frame 200x400, 4 lanes, hit line at 82% (y=328).
+        java.util.function.BiFunction<Integer, int[][], int[]> frame =
+                (bg, rects) -> {
+                    int w = 200, h = 400;
+                    int[] px = new int[w * h];
+                    java.util.Arrays.fill(px, bg);
+                    for (int[] r : rects) {
+                        // r = {lane, topY, bottomY, color}
+                        int x0 = r[0] * 50 + 3;
+                        int x1 = (r[0] + 1) * 50 - 3;
+                        for (int y = Math.max(0, r[1]); y < Math.min(h, r[2]); y++) {
+                            for (int x = x0; x < x1; x++) px[y * w + x] = r[3];
+                        }
+                    }
+                    return px;
+                };
+        int lightBg = 0xFFF2F0FA;
+        int darkTile = 0xFF121222;
+        int blueTile = 0xFF4048DC;
+
+        // Single tile falling through the hit line: exactly one tap.
+        {
+            PianoEngine engine = new PianoEngine(new PianoEngine.Config());
+            int taps = 0;
+            int lane = -1;
+            long t = 1000;
+            for (int bottom = 240; bottom <= 420; bottom += 12) {
+                int[] px = frame.apply(lightBg,
+                        new int[][]{{1, bottom - 68, bottom, darkTile}});
+                java.util.List<PianoEngine.Event> ev =
+                        engine.analyze(px, 200, 400, t);
+                taps += ev.size();
+                if (!ev.isEmpty()) lane = ev.get(0).lane;
+                t += 33;
+            }
+            eq("v13 engine single tile one tap", 1, taps);
+            eq("v13 engine single tile lane", 1, lane);
+        }
+
+        // No tile: no taps.
+        {
+            PianoEngine engine = new PianoEngine(new PianoEngine.Config());
+            int taps = 0;
+            for (int i = 0; i < 20; i++) {
+                taps += engine.analyze(frame.apply(lightBg, new int[0][]),
+                        200, 400, 1000 + i * 33).size();
+            }
+            eq("v13 engine empty no taps", 0, taps);
+        }
+
+        // Double tile: two events in the same frame.
+        {
+            PianoEngine engine = new PianoEngine(new PianoEngine.Config());
+            int maxInFrame = 0;
+            long t = 1000;
+            for (int bottom = 260; bottom <= 400; bottom += 14) {
+                int[] px = frame.apply(lightBg, new int[][]{
+                        {0, bottom - 68, bottom, darkTile},
+                        {3, bottom - 68, bottom, darkTile}});
+                maxInFrame = Math.max(maxInFrame,
+                        engine.analyze(px, 200, 400, t).size());
+                t += 33;
+            }
+            eq("v13 engine double tile same frame", 2, maxInFrame);
+        }
+
+        // Long tile: one event with a real hold.
+        {
+            PianoEngine engine = new PianoEngine(new PianoEngine.Config());
+            long hold = -1;
+            int taps = 0;
+            long t = 1000;
+            for (int bottom = 200; bottom <= 560; bottom += 12) {
+                int[] px = frame.apply(lightBg,
+                        new int[][]{{2, bottom - 160, bottom, blueTile}});
+                for (PianoEngine.Event e : engine.analyze(px, 200, 400, t)) {
+                    taps++;
+                    hold = e.holdMs;
+                }
+                t += 33;
+            }
+            eq("v13 engine long tile one tap", 1, taps);
+            check("v13 engine long tile hold", hold >= 350);
+        }
+
+        // Changing colourful background: still detected, no false taps
+        // from the background alone.
+        {
+            PianoEngine engine = new PianoEngine(new PianoEngine.Config());
+            int[] bgs = {0xFFF6D8E8, 0xFFD8F2F6, 0xFFF6ECD2, 0xFFE2D8F6};
+            int taps = 0;
+            long t = 1000;
+            for (int i = 0; i < 24; i++) {
+                int bottom = 230 + i * 9;
+                int[] px = frame.apply(bgs[i % bgs.length],
+                        new int[][]{{0, bottom - 68, bottom, darkTile}});
+                taps += engine.analyze(px, 200, 400, t).size();
+                t += 33;
+            }
+            eq("v13 engine changing background", 1, taps);
+            PianoEngine bgOnly = new PianoEngine(new PianoEngine.Config());
+            int falseTaps = 0;
+            for (int i = 0; i < 24; i++) {
+                falseTaps += bgOnly.analyze(
+                        frame.apply(bgs[i % bgs.length], new int[0][]),
+                        200, 400, 1000 + i * 33).size();
+            }
+            eq("v13 engine background alone no taps", 0, falseTaps);
+        }
+
+        // Same tile parked on the hit line: no repeat tapping; after a
+        // gap, the next tile in the same lane fires again.
+        {
+            PianoEngine engine = new PianoEngine(new PianoEngine.Config());
+            int taps = 0;
+            long t = 1000;
+            for (int i = 0; i < 30; i++) {
+                taps += engine.analyze(frame.apply(lightBg,
+                        new int[][]{{1, 270, 338, darkTile}}),
+                        200, 400, t).size();
+                t += 33;
+            }
+            eq("v13 engine parked tile no repeat", 1, taps);
+            for (int i = 0; i < 4; i++) {
+                engine.analyze(frame.apply(lightBg, new int[0][]),
+                        200, 400, t);
+                t += 33;
+            }
+            for (int bottom = 290; bottom <= 400; bottom += 14) {
+                taps += engine.analyze(frame.apply(lightBg,
+                        new int[][]{{1, bottom - 68, bottom, darkTile}}),
+                        200, 400, t).size();
+                t += 33;
+            }
+            eq("v13 engine rearm after gap", 2, taps);
+        }
+
+        // Saturated blue tile at low sensitivity (not dark enough for
+        // the absolute threshold) is still a tile.
+        {
+            PianoEngine.Config cfg = new PianoEngine.Config();
+            cfg.sensitivity = 5;
+            PianoEngine engine = new PianoEngine(cfg);
+            int taps = 0;
+            long t = 1000;
+            for (int bottom = 250; bottom <= 400; bottom += 14) {
+                taps += engine.analyze(frame.apply(0xFFB8B8C8,
+                        new int[][]{{3, bottom - 68, bottom, 0xFF466EF0}}),
+                        200, 400, t).size();
+                t += 33;
+            }
+            eq("v13 engine saturated blue low sensitivity", 1, taps);
+        }
+
+        // Measured fps comes from frame timestamps, not a claim.
+        {
+            PianoEngine engine = new PianoEngine(new PianoEngine.Config());
+            for (int i = 0; i < 31; i++) {
+                engine.analyze(frame.apply(lightBg, new int[0][]),
+                        200, 400, 1000 + i * 33);
+            }
+            double fps = engine.measuredFps();
+            check("v13 engine measured fps ~30", fps > 28 && fps < 33);
+            eq("v13 engine frames counted", 31L, engine.framesAnalyzed());
+        }
 
         System.out.println("Tests: " + passed + " passed, " + failed + " failed, "
                 + (passed + failed) + " total");

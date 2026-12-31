@@ -191,6 +191,66 @@ public final class Prefs {
         sp(ctx).edit().putInt("pill_x", x).putInt("pill_y", y).apply();
     }
 
+    // ------------------------------------------------------- piano player
+
+    public static int pianoLanes(Context ctx) {
+        int v = sp(ctx).getInt("piano_lanes", 4);
+        return v < 3 || v > 6 ? 4 : v;
+    }
+
+    public static void setPianoLanes(Context ctx, int lanes) {
+        sp(ctx).edit().putInt("piano_lanes",
+                Math.max(3, Math.min(6, lanes))).apply();
+    }
+
+    /** Hit line position, percent of screen height (60..95). */
+    public static int pianoHitPercent(Context ctx) {
+        int v = sp(ctx).getInt("piano_hit", 82);
+        return Math.max(60, Math.min(95, v));
+    }
+
+    public static void setPianoHitPercent(Context ctx, int percent) {
+        sp(ctx).edit().putInt("piano_hit",
+                Math.max(60, Math.min(95, percent))).apply();
+    }
+
+    public static int pianoSensitivity(Context ctx) {
+        int v = sp(ctx).getInt("piano_sens", 55);
+        return Math.max(0, Math.min(100, v));
+    }
+
+    public static void setPianoSensitivity(Context ctx, int value) {
+        sp(ctx).edit().putInt("piano_sens",
+                Math.max(0, Math.min(100, value))).apply();
+    }
+
+    public static int pianoTapDelayMs(Context ctx) {
+        int v = sp(ctx).getInt("piano_delay", 0);
+        return Math.max(0, Math.min(200, v));
+    }
+
+    public static void setPianoTapDelayMs(Context ctx, int value) {
+        sp(ctx).edit().putInt("piano_delay",
+                Math.max(0, Math.min(200, value))).apply();
+    }
+
+    public static boolean pianoShowLines(Context ctx) {
+        return sp(ctx).getBoolean("piano_lines", false);
+    }
+
+    public static void setPianoShowLines(Context ctx, boolean value) {
+        sp(ctx).edit().putBoolean("piano_lines", value).apply();
+    }
+
+    public static PianoEngine.Config pianoConfig(Context ctx) {
+        PianoEngine.Config c = new PianoEngine.Config();
+        c.lanes = pianoLanes(ctx);
+        c.hitLineFrac = pianoHitPercent(ctx) / 100f;
+        c.sensitivity = pianoSensitivity(ctx);
+        c.tapDelayMs = pianoTapDelayMs(ctx);
+        return c;
+    }
+
     // ------------------------------------------------------------- history
 
     public static void addHistory(Context ctx, String command) {
